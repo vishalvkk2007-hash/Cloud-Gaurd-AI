@@ -233,6 +233,7 @@ def execute_ec2_instance_action(
     stored_aws_account_id = _safe_string(
         aws_account.get("aws_account_id") or aws_account.get("account") or ""
     )
+    external_id = _safe_string(aws_account.get("external_id")) or None
 
     if not role_arn:
         raise EC2ControlExecutionError(
@@ -243,8 +244,12 @@ def execute_ec2_instance_action(
         )
 
     # 7. Assume AWS Role & Verify Identity
+    assume_kwargs = {"region": target_region}
+    if external_id:
+        assume_kwargs["external_id"] = external_id
+
     try:
-        session = assume_aws_role(role_arn, region=target_region)
+        session = assume_aws_role(role_arn, **assume_kwargs)
     except Exception as err:
         logger.warning("EC2 control assume_role failed: %s", err)
         raise EC2ControlExecutionError(
@@ -341,6 +346,14 @@ def execute_ec2_instance_action(
             )
     except EC2ControlExecutionError:
         raise
+    except BotoCoreError as boto_err:
+        is_timeout = "timeout" in type(boto_err).__name__.lower() or "timeout" in str(boto_err).lower()
+        raise EC2ControlExecutionError(
+            status_code=504 if is_timeout else 502,
+            code="AWS_TIMEOUT" if is_timeout else "NETWORK_ERROR",
+            category="NETWORK",
+            message="AWS EC2 service timed out during pre-validation." if is_timeout else "Network failure communicating with AWS EC2 service during pre-validation.",
+        )
     except Exception as err:
         raise EC2ControlExecutionError(
             status_code=502,
@@ -464,6 +477,24 @@ def execute_ec2_instance_action(
                 message=f"AWS AccessDenied: The IAM role lacks ec2:{clean_action.capitalize()}Instances permission in {target_region}.",
                 audit_recorded=True,
             )
+        elif code == "UnsupportedOperation":
+            aws_detail = client_err.response.get("Error", {}).get("Message") or "This instance type or configuration cannot be stopped or transitioned."
+            raise EC2ControlExecutionError(
+                status_code=400,
+                code="UNSUPPORTED_OPERATION",
+                category="RESOURCE_VALIDATION",
+                message=f"Unsupported EC2 operation: {aws_detail}",
+                audit_recorded=True,
+            )
+        elif code == "IncorrectInstanceState":
+            aws_detail = client_err.response.get("Error", {}).get("Message") or f"The instance cannot be {clean_action}ed in its current state."
+            raise EC2ControlExecutionError(
+                status_code=409,
+                code="INVALID_STATE_TRANSITION",
+                category="STATE_VALIDATION",
+                message=f"Invalid state transition: {aws_detail}",
+                audit_recorded=True,
+            )
         elif code in ("RequestLimitExceeded", "Throttling"):
             raise EC2ControlExecutionError(
                 status_code=429,
@@ -482,6 +513,12 @@ def execute_ec2_instance_action(
             )
 
     except BotoCoreError as boto_err:
+        is_timeout = "timeout" in type(boto_err).__name__.lower() or "timeout" in str(boto_err).lower()
+        err_msg = (
+            f"AWS EC2 service timed out during {clean_action}. The request may have been partially processed; check instance status before retrying."
+            if is_timeout
+            else "Network failure communicating with AWS EC2 service."
+        )
         _record_failure(
             user_id=user_id,
             organization_id=organization_id,
@@ -491,14 +528,14 @@ def execute_ec2_instance_action(
             instance_id=clean_instance_id,
             action=clean_action,
             region=target_region,
-            error_code=_safe_error_code(boto_err),
-            message="Network failure communicating with AWS EC2 service.",
+            error_code="AWS_TIMEOUT" if is_timeout else _safe_error_code(boto_err),
+            message=err_msg,
         )
         raise EC2ControlExecutionError(
-            status_code=502,
-            code="NETWORK_ERROR",
+            status_code=504 if is_timeout else 502,
+            code="AWS_TIMEOUT" if is_timeout else "NETWORK_ERROR",
             category="NETWORK",
-            message="Network or connection failure communicating with AWS EC2 service.",
+            message=err_msg,
             audit_recorded=True,
         )
 
