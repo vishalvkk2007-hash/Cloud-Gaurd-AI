@@ -459,39 +459,37 @@ function EnterpriseHeader({ onRefresh, awsConnected, lastScan }) {
 
             {/* PROGRESS BAR */}
 
-            <div className="progress-bar">
+            <div className={`progress-bar ${scanStatus === "running" || scanStatus === "retrying" ? "is-indeterminate" : ""}`}>
 
               <div
-                className="progress-fill"
+                className={`progress-fill ${scanStatus === "running" || scanStatus === "retrying" ? "progress-pulse" : ""}`}
                 style={{
                   width:
                     scanStatus === "completed"
                       ? "100%"
-                      : scanStatus === "running"
-                      ? "60%"
-                      : scanStatus === "retrying"
-                      ? "45%"
                       : scanStatus === "failed"
                       ? "100%"
-                      : "10%",
+                      : scanStatus === "running" || scanStatus === "retrying"
+                      ? "100%"
+                      : "0%",
                 }}
               />
 
             </div>
 
-            {/* PROGRESS TEXT */}
+            {/* PROGRESS STATUS */}
 
             <div className="progress-text">
 
               {scanStatus === "completed"
-                ? "100%"
+                ? "Scan Completed"
                 : scanStatus === "running"
-                ? "60%"
+                ? "Discovering cloud resources & evaluating security rules..."
                 : scanStatus === "retrying"
-                ? "45%"
+                ? "Retrying scan operation..."
                 : scanStatus === "failed"
-                ? "100%"
-                : "10%"}
+                ? "Scan Failed"
+                : "Job Queued"}
 
             </div>
 

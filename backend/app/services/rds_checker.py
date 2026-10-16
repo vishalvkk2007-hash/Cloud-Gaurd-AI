@@ -138,7 +138,13 @@ def check_rds(rds):
                         "Disable public accessibility and "
                         "place the database in private network "
                         "segments. Restrict access through "
-                        "security groups."
+                        "security groups.",
+
+                    "evidence": {
+                        "db_instance_identifier": identifier,
+                        "engine": engine,
+                        "publicly_accessible": True,
+                    },
 
                 })
 
@@ -171,7 +177,13 @@ def check_rds(rds):
                         "RDS database is not publicly accessible.",
 
                     "recommendation":
-                        "No action required."
+                        "No action required.",
+
+                    "evidence": {
+                        "db_instance_identifier": identifier,
+                        "engine": engine,
+                        "publicly_accessible": False,
+                    },
 
                 })
 
@@ -212,7 +224,13 @@ def check_rds(rds):
                         "Enable encryption at rest using "
                         "AWS KMS. For an existing database, "
                         "use an appropriate snapshot/restore "
-                        "migration strategy."
+                        "migration strategy.",
+
+                    "evidence": {
+                        "db_instance_identifier": identifier,
+                        "engine": engine,
+                        "storage_encrypted": False,
+                    },
 
                 })
 
@@ -249,7 +267,14 @@ def check_rds(rds):
 
                     "recommendation":
                         "Continue protecting the KMS key "
-                        "with appropriate IAM controls."
+                        "with appropriate IAM controls.",
+
+                    "evidence": {
+                        "db_instance_identifier": identifier,
+                        "engine": engine,
+                        "storage_encrypted": True,
+                        "kms_key_id": kms_key_id,
+                    },
 
                 })
 
@@ -286,7 +311,12 @@ def check_rds(rds):
                     "recommendation":
                         "Enable automated backups and configure "
                         "an appropriate backup retention period "
-                        "based on business recovery requirements."
+                        "based on business recovery requirements.",
+
+                    "evidence": {
+                        "db_instance_identifier": identifier,
+                        "backup_retention_period": backup_retention,
+                    },
 
                 })
 
@@ -321,7 +351,12 @@ def check_rds(rds):
                         f"of retention.",
 
                     "recommendation":
-                        "No action required."
+                        "No action required.",
+
+                    "evidence": {
+                        "db_instance_identifier": identifier,
+                        "backup_retention_period": backup_retention,
+                    },
 
                 })
 
@@ -358,7 +393,12 @@ def check_rds(rds):
                     "recommendation":
                         "Enable deletion protection for "
                         "production databases to reduce "
-                        "the risk of accidental deletion."
+                        "the risk of accidental deletion.",
+
+                    "evidence": {
+                        "db_instance_identifier": identifier,
+                        "deletion_protection": False,
+                    },
 
                 })
 
@@ -388,7 +428,12 @@ def check_rds(rds):
                         "RDS deletion protection is enabled.",
 
                     "recommendation":
-                        "No action required."
+                        "No action required.",
+
+                    "evidence": {
+                        "db_instance_identifier": identifier,
+                        "deletion_protection": True,
+                    },
 
                 })
 

@@ -155,7 +155,15 @@ def check_vpc(ec2):
                                 "Remove the unrestricted "
                                 "inbound rule and allow only "
                                 "required ports from trusted "
-                                "IP addresses or security groups."
+                                "IP addresses or security groups.",
+
+                            "evidence": {
+                                "security_group_id": group_id,
+                                "security_group_name": group_name,
+                                "protocol": "All",
+                                "port": "All",
+                                "source": cidr,
+                            },
 
                         })
 
@@ -206,7 +214,15 @@ def check_vpc(ec2):
                                 "Restrict SSH access to "
                                 "trusted IP addresses or "
                                 "use a secure management "
-                                "solution such as AWS Systems Manager."
+                                "solution such as AWS Systems Manager.",
+
+                            "evidence": {
+                                "security_group_id": group_id,
+                                "security_group_name": group_name,
+                                "protocol": protocol,
+                                "port": "22",
+                                "source": cidr,
+                            },
 
                         })
 
@@ -256,7 +272,15 @@ def check_vpc(ec2):
                             "recommendation":
                                 "Restrict RDP access to "
                                 "trusted networks and avoid "
-                                "public exposure."
+                                "public exposure.",
+
+                            "evidence": {
+                                "security_group_id": group_id,
+                                "security_group_name": group_name,
+                                "protocol": protocol,
+                                "port": "3389",
+                                "source": cidr,
+                            },
 
                         })
 
@@ -307,7 +331,15 @@ def check_vpc(ec2):
                             "recommendation":
                                 "Restrict the inbound rule "
                                 "to trusted IP addresses "
-                                "or networks."
+                                "or networks.",
+
+                            "evidence": {
+                                "security_group_id": group_id,
+                                "security_group_name": group_name,
+                                "protocol": protocol,
+                                "port": port_description,
+                                "source": cidr,
+                            },
 
                         })
 
@@ -426,7 +458,15 @@ def check_vpc(ec2):
                         "recommendation":
                             "Restrict IPv6 inbound access "
                             "to trusted IP addresses or "
-                            "required networks."
+                            "required networks.",
+
+                        "evidence": {
+                            "security_group_id": group_id,
+                            "security_group_name": group_name,
+                            "protocol": "All" if protocol == "-1" else protocol,
+                            "port": "All" if protocol == "-1" else port_description,
+                            "source": cidr_ipv6,
+                        },
 
                     })
 

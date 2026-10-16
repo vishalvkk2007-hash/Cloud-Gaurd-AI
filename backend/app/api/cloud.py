@@ -2465,8 +2465,12 @@ def control_security_group(
 @router.get("/aws/scan/{account_id}")
 def scan_aws(
     account_id: str,
-    current_user=Depends(verify_token)
+    current_user=Depends(verify_token),
+    region: Optional[str] = Query(default=None),
 ):
+
+    if not isinstance(region, str):
+        region = None
 
     scan_started_at = datetime.now(timezone.utc)
 
@@ -2514,6 +2518,14 @@ def scan_aws(
             raise HTTPException(
                 status_code=404,
                 detail="AWS Account not found"
+            )
+
+        # Fail fast if account is marked disconnected
+        if aws_account.get("status") == "disconnected":
+
+            raise HTTPException(
+                status_code=400,
+                detail="AWS account is disconnected. Please reconnect or verify credentials before scanning."
             )
 
         # ====================================================
@@ -2659,28 +2671,87 @@ def scan_aws(
                 )
             )
 
+        # Determine target regions for scan
+        account_region = _safe_string(aws_account.get("region") or "ap-south-1")
+        if region:
+            reg_clean = region.strip().lower()
+            if reg_clean == "all":
+                target_regions = STANDARD_AWS_REGIONS
+            elif validate_aws_region(reg_clean):
+                target_regions = [reg_clean]
+            else:
+                target_regions = [account_region]
+        else:
+            target_regions = [account_region]
+
+        regions_searched = target_regions
+        regional_failures = []
+
         # ====================================================
         # EC2
         # ====================================================
 
-        reservations = ec2.describe_instances()[
-            "Reservations"
-        ]
-
         ec2_count = 0
-
-        for reservation in reservations:
-
-            ec2_count += len(
-                reservation.get(
-                    "Instances",
-                    []
-                )
+        ec2_security = []
+        ec2_evaluated = False
+        try:
+            reservations = ec2.describe_instances().get(
+                "Reservations",
+                []
             )
-
-        ec2_security = check_ec2(
-            ec2
-        )
+            for reservation in reservations:
+                ec2_count += len(
+                    reservation.get(
+                        "Instances",
+                        []
+                    )
+                )
+            ec2_security = check_ec2(
+                ec2
+            )
+            ec2_evaluated = True
+        except ClientError as ce:
+            code = ce.response.get("Error", {}).get("Code", "AWS_CLIENT_ERROR")
+            msg = ce.response.get("Error", {}).get("Message", str(ce))
+            ec2_err_str = f"[{code}] {msg}"
+            logger.warning("EC2 scan failed: %s", ec2_err_str)
+            regional_failures.append({
+                "service": "EC2",
+                "region": account_region,
+                "code": code,
+                "error": ec2_err_str,
+            })
+            ec2_security = [{
+                "resource_type": "EC2 Service",
+                "resource": "ec2",
+                "service": "EC2",
+                "severity": "MEDIUM",
+                "status": "Unknown",
+                "issue": "CloudGuardAI could not inspect EC2 resources due to an error.",
+                "recommendation": "Verify scanner permissions for Amazon EC2 (ec2:DescribeInstances, ec2:DescribeSecurityGroups).",
+                "account_id": aws_identity_account,
+                "evidence": {"error": ec2_err_str},
+            }]
+        except Exception as ec2_err:
+            ec2_err_str = str(ec2_err)
+            logger.warning("EC2 scan inspection failed: %s", ec2_err_str)
+            regional_failures.append({
+                "service": "EC2",
+                "region": account_region,
+                "code": type(ec2_err).__name__,
+                "error": ec2_err_str,
+            })
+            ec2_security = [{
+                "resource_type": "EC2 Service",
+                "resource": "ec2",
+                "service": "EC2",
+                "severity": "MEDIUM",
+                "status": "Unknown",
+                "issue": "CloudGuardAI could not inspect EC2 resources due to an unexpected error.",
+                "recommendation": "Verify scanner network connectivity and permissions.",
+                "account_id": aws_identity_account,
+                "evidence": {"error": ec2_err_str},
+            }]
 
         # ====================================================
         # S3
@@ -2738,6 +2809,12 @@ def scan_aws(
                     has_discovery_failure,
                     list(uninspected_s3_resources),
                 )
+                regional_failures.append({
+                    "service": "S3",
+                    "region": "global",
+                    "code": s3_coverage_status,
+                    "error": f"S3 inspection incomplete (uninspected={list(uninspected_s3_resources)})",
+                })
 
             # Register S3 buckets into relationship inventory for security graph
             if s3_inventory and isinstance(relationship_inventory, dict):
@@ -2760,6 +2837,12 @@ def scan_aws(
             s3_evaluated = False
             s3_coverage_status = "FAILED"
             s3_scan_error = str(s3_err)
+            regional_failures.append({
+                "service": "S3",
+                "region": "global",
+                "code": "S3_DISCOVERY_ERROR",
+                "error": s3_scan_error,
+            })
             s3_security = [{
                 "resource_type": "S3 Service",
                 "resource": "s3",
@@ -2777,57 +2860,329 @@ def scan_aws(
         # IAM
         # ====================================================
 
-        iam_users = iam.list_users()[
-            "Users"
-        ]
-
-        iam_count = len(
-            iam_users
-        )
-
-        iam_security = check_iam(
-            iam
-        )
+        iam_count = 0
+        iam_security = []
+        iam_evaluated = False
+        try:
+            iam_users = iam.list_users().get(
+                "Users",
+                []
+            )
+            iam_count = len(
+                iam_users
+            )
+            iam_security = check_iam(
+                iam
+            )
+            iam_evaluated = True
+        except ClientError as ce:
+            code = ce.response.get("Error", {}).get("Code", "AWS_CLIENT_ERROR")
+            msg = ce.response.get("Error", {}).get("Message", str(ce))
+            iam_err_str = f"[{code}] {msg}"
+            logger.warning("IAM scan failed: %s", iam_err_str)
+            regional_failures.append({
+                "service": "IAM",
+                "region": "global",
+                "code": code,
+                "error": iam_err_str,
+            })
+            iam_security = [{
+                "resource_type": "IAM Service",
+                "resource": "iam",
+                "service": "IAM",
+                "severity": "MEDIUM",
+                "status": "Unknown",
+                "issue": "CloudGuardAI could not inspect IAM users due to an error.",
+                "recommendation": "Verify scanner permissions for AWS IAM (iam:ListUsers).",
+                "account_id": aws_identity_account,
+                "evidence": {"error": iam_err_str},
+            }]
+        except Exception as iam_err:
+            iam_err_str = str(iam_err)
+            logger.warning("IAM scan inspection failed: %s", iam_err_str)
+            regional_failures.append({
+                "service": "IAM",
+                "region": "global",
+                "code": type(iam_err).__name__,
+                "error": iam_err_str,
+            })
+            iam_security = [{
+                "resource_type": "IAM Service",
+                "resource": "iam",
+                "service": "IAM",
+                "severity": "MEDIUM",
+                "status": "Unknown",
+                "issue": "CloudGuardAI could not inspect IAM users due to an error.",
+                "recommendation": "Verify scanner permissions for AWS IAM.",
+                "account_id": aws_identity_account,
+                "evidence": {"error": iam_err_str},
+            }]
 
         # ====================================================
         # CLOUDTRAIL
         # ====================================================
 
-        cloudtrail_security = check_cloudtrail(
-            cloudtrail
-        )
+        cloudtrail_count = 0
+        cloudtrail_security = []
+        cloudtrail_evaluated = False
+        try:
+            trails_resp = cloudtrail.describe_trails()
+            trails = trails_resp.get(
+                "trailList",
+                []
+            )
+            cloudtrail_count = len(trails)
+            cloudtrail_security = check_cloudtrail(
+                cloudtrail
+            )
+            cloudtrail_has_fail = any(
+                f.get("status") == "Unknown" and f.get("service") == "CloudTrail"
+                for f in cloudtrail_security
+            )
+            cloudtrail_evaluated = not cloudtrail_has_fail
+            if cloudtrail_has_fail:
+                regional_failures.append({
+                    "service": "CloudTrail",
+                    "region": account_region,
+                    "code": "CLOUDTRAIL_PERMISSION_ERROR",
+                    "error": "CloudTrail trails could not be completely evaluated.",
+                })
+        except ClientError as ce:
+            code = ce.response.get("Error", {}).get("Code", "AWS_CLIENT_ERROR")
+            msg = ce.response.get("Error", {}).get("Message", str(ce))
+            ct_err_str = f"[{code}] {msg}"
+            logger.warning("CloudTrail scan failed: %s", ct_err_str)
+            regional_failures.append({
+                "service": "CloudTrail",
+                "region": account_region,
+                "code": code,
+                "error": ct_err_str,
+            })
+            cloudtrail_security = [{
+                "resource_type": "CloudTrail Service",
+                "resource": "cloudtrail",
+                "service": "CloudTrail",
+                "severity": "MEDIUM",
+                "status": "Unknown",
+                "issue": "CloudGuardAI could not inspect CloudTrail trails due to an error.",
+                "recommendation": "Verify scanner permissions for AWS CloudTrail (cloudtrail:DescribeTrails).",
+                "account_id": aws_identity_account,
+                "evidence": {"error": ct_err_str},
+            }]
+        except Exception as ct_err:
+            ct_err_str = str(ct_err)
+            logger.warning("CloudTrail scan inspection failed: %s", ct_err_str)
+            regional_failures.append({
+                "service": "CloudTrail",
+                "region": account_region,
+                "code": type(ct_err).__name__,
+                "error": ct_err_str,
+            })
+            cloudtrail_security = [{
+                "resource_type": "CloudTrail Service",
+                "resource": "cloudtrail",
+                "service": "CloudTrail",
+                "severity": "MEDIUM",
+                "status": "Unknown",
+                "issue": "CloudGuardAI could not inspect CloudTrail trails due to an unexpected error.",
+                "recommendation": "Verify scanner permissions for AWS CloudTrail.",
+                "account_id": aws_identity_account,
+                "evidence": {"error": ct_err_str},
+            }]
 
         # ====================================================
         # VPC
         # ====================================================
 
-        vpc_security = check_vpc(
-            ec2
-        )
+        vpc_count = 0
+        vpc_security = []
+        vpc_evaluated = False
+        try:
+            vpcs_resp = ec2.describe_vpcs()
+            vpcs = vpcs_resp.get("Vpcs", [])
+            vpc_count = len(vpcs)
+            vpc_security = check_vpc(
+                ec2
+            )
+            vpc_has_fail = any(
+                f.get("status") == "Unknown" and f.get("service") == "VPC"
+                for f in vpc_security
+            )
+            vpc_evaluated = not vpc_has_fail
+            if vpc_has_fail:
+                regional_failures.append({
+                    "service": "VPC",
+                    "region": account_region,
+                    "code": "VPC_CHECK_ERROR",
+                    "error": "VPC security checks could not be completed.",
+                })
+        except ClientError as ce:
+            code = ce.response.get("Error", {}).get("Code", "AWS_CLIENT_ERROR")
+            msg = ce.response.get("Error", {}).get("Message", str(ce))
+            vpc_err_str = f"[{code}] {msg}"
+            logger.warning("VPC scan failed: %s", vpc_err_str)
+            regional_failures.append({
+                "service": "VPC",
+                "region": account_region,
+                "code": code,
+                "error": vpc_err_str,
+            })
+            vpc_security = [{
+                "resource_type": "VPC Service",
+                "resource": "vpc",
+                "service": "VPC",
+                "severity": "MEDIUM",
+                "status": "Unknown",
+                "issue": "CloudGuardAI could not inspect VPC resources due to an error.",
+                "recommendation": "Verify scanner permissions for Amazon VPC (ec2:DescribeVpcs).",
+                "account_id": aws_identity_account,
+                "evidence": {"error": vpc_err_str},
+            }]
+        except Exception as vpc_err:
+            vpc_err_str = str(vpc_err)
+            logger.warning("VPC scan inspection failed: %s", vpc_err_str)
+            regional_failures.append({
+                "service": "VPC",
+                "region": account_region,
+                "code": type(vpc_err).__name__,
+                "error": vpc_err_str,
+            })
+            vpc_security = [{
+                "resource_type": "VPC Service",
+                "resource": "vpc",
+                "service": "VPC",
+                "severity": "MEDIUM",
+                "status": "Unknown",
+                "issue": "CloudGuardAI could not inspect VPC resources due to an unexpected error.",
+                "recommendation": "Verify scanner permissions for Amazon VPC.",
+                "account_id": aws_identity_account,
+                "evidence": {"error": vpc_err_str},
+            }]
 
         # ====================================================
         # RDS
         # ====================================================
 
-        rds_security = check_rds(
-            rds
-        )
+        rds_count = 0
+        rds_security = []
+        rds_evaluated = False
+        try:
+            rds_resp = rds.describe_db_instances()
+            rds_instances = rds_resp.get("DBInstances", [])
+            rds_count = len(rds_instances)
+            rds_security = check_rds(
+                rds
+            )
+            rds_has_fail = any(
+                f.get("status") == "Unknown" and f.get("service") == "RDS"
+                for f in rds_security
+            )
+            rds_evaluated = not rds_has_fail
+            if rds_has_fail:
+                regional_failures.append({
+                    "service": "RDS",
+                    "region": account_region,
+                    "code": "RDS_CHECK_ERROR",
+                    "error": "RDS security checks could not be completed.",
+                })
+        except ClientError as ce:
+            code = ce.response.get("Error", {}).get("Code", "AWS_CLIENT_ERROR")
+            msg = ce.response.get("Error", {}).get("Message", str(ce))
+            rds_err_str = f"[{code}] {msg}"
+            logger.warning("RDS scan failed: %s", rds_err_str)
+            regional_failures.append({
+                "service": "RDS",
+                "region": account_region,
+                "code": code,
+                "error": rds_err_str,
+            })
+            rds_security = [{
+                "resource_type": "RDS Service",
+                "resource": "rds",
+                "service": "RDS",
+                "severity": "MEDIUM",
+                "status": "Unknown",
+                "issue": "CloudGuardAI could not inspect RDS resources due to an error.",
+                "recommendation": "Verify scanner permissions for Amazon RDS (rds:DescribeDBInstances).",
+                "account_id": aws_identity_account,
+                "evidence": {"error": rds_err_str},
+            }]
+        except Exception as rds_err:
+            rds_err_str = str(rds_err)
+            logger.warning("RDS scan inspection failed: %s", rds_err_str)
+            regional_failures.append({
+                "service": "RDS",
+                "region": account_region,
+                "code": type(rds_err).__name__,
+                "error": rds_err_str,
+            })
+            rds_security = [{
+                "resource_type": "RDS Service",
+                "resource": "rds",
+                "service": "RDS",
+                "severity": "MEDIUM",
+                "status": "Unknown",
+                "issue": "CloudGuardAI could not inspect RDS resources due to an unexpected error.",
+                "recommendation": "Verify scanner permissions for Amazon RDS.",
+                "account_id": aws_identity_account,
+                "evidence": {"error": rds_err_str},
+            }]
 
         # ====================================================
         # LAMBDA
         # ====================================================
 
-        lambda_security = check_lambda(
-            lambda_client
-        )
+        lambda_count = 0
+        lambda_security = []
+        lambda_evaluated = False
+        try:
+            lambda_resp = lambda_client.list_functions()
+            lambda_count = len(lambda_resp.get("Functions", []))
+            lambda_security = check_lambda(
+                lambda_client
+            )
+            lambda_evaluated = True
+        except Exception:
+            lambda_security = []
 
         # ====================================================
         # KMS
         # ====================================================
 
-        kms_security = check_kms(
-            kms
-        )
+        kms_count = 0
+        kms_security = []
+        kms_evaluated = False
+        try:
+            kms_resp = kms.list_keys()
+            kms_count = len(kms_resp.get("Keys", []))
+            kms_security = check_kms(
+                kms
+            )
+            kms_evaluated = True
+        except Exception:
+            kms_security = []
+
+        # ====================================================
+        # SCAN COVERAGE EVALUATION
+        # ====================================================
+
+        evaluated_services_count = sum([
+            ec2_evaluated,
+            s3_evaluated,
+            iam_evaluated,
+            cloudtrail_evaluated,
+            vpc_evaluated,
+            rds_evaluated,
+        ])
+
+        failed_regions = sorted(list({f["region"] for f in regional_failures if "region" in f}))
+
+        if evaluated_services_count == 0:
+            coverage = "FAILED"
+        elif regional_failures:
+            coverage = "PARTIAL"
+        else:
+            coverage = "COMPLETE"
 
         # ====================================================
         # RESOURCE SUMMARY
@@ -2844,15 +3199,15 @@ def scan_aws(
 
             "iam": iam_count,
 
-            "cloudtrail": 0,
+            "cloudtrail": cloudtrail_count,
 
-            "vpc": 0,
+            "vpc": vpc_count,
 
-            "rds": 0,
+            "rds": rds_count,
 
-            "lambda": 0,
+            "lambda": lambda_count,
 
-            "kms": 0,
+            "kms": kms_count,
 
         }
 
@@ -3139,7 +3494,19 @@ def scan_aws(
                 scan_completed_at,
 
             "status":
-                "completed",
+                "failed" if coverage == "FAILED" else "completed",
+
+            "coverage":
+                coverage,
+
+            "regional_failures":
+                regional_failures,
+
+            "failed_regions":
+                failed_regions,
+
+            "regions_searched":
+                regions_searched,
 
         }
 
@@ -3178,17 +3545,20 @@ def scan_aws(
             user_id=user_id,
             event_type=EVENT_SCAN_COMPLETED,
             action="AWS_SECURITY_SCAN",
-            result="SUCCESS",
+            result="SUCCESS" if coverage != "FAILED" else "FAILURE",
             account_id=str(aws_account.get("_id", account_id)),
             aws_account_id=aws_identity_account,
             resource_id=scan_id,
-            message="AWS security scan completed successfully",
+            message=f"AWS security scan completed with {coverage} coverage",
             metadata={
                 "finding_count": len(findings),
                 "risk_score": scan.get("risk_score", 0),
                 "security_level": scan.get("security_level"),
                 "status": scan.get("status"),
+                "coverage": coverage,
                 "region": scan.get("region"),
+                "regions_searched": regions_searched,
+                "failed_regions": failed_regions,
                 "scan_started_at": scan_started_at.isoformat(),
                 "scan_completed_at": scan_completed_at.isoformat(),
             },
@@ -3224,17 +3594,23 @@ def scan_aws(
                 reconcile_scan_remediations,
             )
 
-            evaluated_services = {
-                "EC2",
-                "IAM",
-                "CLOUDTRAIL",
-                "VPC",
-                "RDS",
-                "LAMBDA",
-                "KMS",
-            }
+            evaluated_services = set()
+            if ec2_evaluated:
+                evaluated_services.add("EC2")
             if s3_evaluated:
                 evaluated_services.add("S3")
+            if iam_evaluated:
+                evaluated_services.add("IAM")
+            if cloudtrail_evaluated:
+                evaluated_services.add("CLOUDTRAIL")
+            if vpc_evaluated:
+                evaluated_services.add("VPC")
+            if rds_evaluated:
+                evaluated_services.add("RDS")
+            if lambda_evaluated:
+                evaluated_services.add("LAMBDA")
+            if kms_evaluated:
+                evaluated_services.add("KMS")
 
             detected_ids = {
                 str(f.get("finding_id")).strip()
@@ -3402,6 +3778,18 @@ def scan_aws(
 
             "scan":
                 scan,
+
+            "coverage":
+                coverage,
+
+            "resources":
+                resources,
+
+            "failed_regions":
+                failed_regions,
+
+            "regional_failures":
+                regional_failures,
 
             "finding_count":
                 len(findings),
@@ -3697,6 +4085,10 @@ def history(
             "scan_completed_at": 1,
             "scan_time": 1,
             "status": 1,
+            "coverage": 1,
+            "regional_failures": 1,
+            "failed_regions": 1,
+            "regions_searched": 1,
             "resources": 1,
             "s3_coverage": 1,
             "s3_inventory": 1,

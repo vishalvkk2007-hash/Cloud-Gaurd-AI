@@ -184,14 +184,19 @@ function ScanProgressModal({
                 </p>
 
 
-                <div className="progress-bar">
+                <div className={`progress-bar ${isRunning || isRetrying ? "is-indeterminate" : ""}`}>
 
                     <div
 
-                        className="progress-fill"
+                        className={`progress-fill ${isRunning || isRetrying ? "progress-pulse" : ""}`}
 
                         style={{
-                            width: `${progress}%`
+                            width:
+                                isCompleted || isFailed
+                                    ? "100%"
+                                    : isRunning || isRetrying
+                                    ? "100%"
+                                    : "0%"
                         }}
 
                     />
@@ -201,7 +206,15 @@ function ScanProgressModal({
 
                 <div className="progress-text">
 
-                    {progress}%
+                    {isCompleted
+                        ? "100% Completed"
+                        : isFailed
+                        ? "Scan Failed"
+                        : isRunning
+                        ? "Scanning AWS resources..."
+                        : isRetrying
+                        ? "Retrying..."
+                        : "Queued..."}
 
                 </div>
 

@@ -118,6 +118,8 @@ function getResourceCounts(dashboard, latestScan) {
     ["S3", "s3"],
     ["IAM", "iam"],
     ["RDS", "rds"],
+    ["VPC", "vpc"],
+    ["CloudTrail", "cloudtrail"],
     ["Lambda", "lambda"],
     ["Other", "other"],
   ];
@@ -484,6 +486,27 @@ function Dashboard() {
                 {connectedAccount.region || "—"}
               </strong>
             </span>
+
+            {latestScan?.coverage && (
+              <span>
+                Coverage{" "}
+                <strong
+                  style={{
+                    color:
+                      latestScan.coverage === "COMPLETE"
+                        ? "#10b981"
+                        : latestScan.coverage === "PARTIAL"
+                        ? "#f59e0b"
+                        : "#ef4444",
+                  }}
+                >
+                  {latestScan.coverage}
+                  {Array.isArray(latestScan.failed_regions) && latestScan.failed_regions.length > 0
+                    ? ` (${latestScan.failed_regions.length} incomplete)`
+                    : ""}
+                </strong>
+              </span>
+            )}
           </div>
         )}
 

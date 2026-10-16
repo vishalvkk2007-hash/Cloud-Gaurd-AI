@@ -133,3 +133,14 @@
   transform: translateY(-2px);
   box-shadow: 0 8px 24px rgba(6, 214, 160, 0.4);
 }
+
+.progress-bar.is-indeterminate .progress-fill.progress-pulse {
+  background: linear-gradient(90deg, #10b981 0%, #38bdf8 50%, #10b981 100%) !important;
+  background-size: 200% 100% !important;
+  animation: scanProgressPulse 1.8s ease-in-out infinite !important;
+}
+
+@keyframes scanProgressPulse {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}

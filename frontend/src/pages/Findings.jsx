@@ -761,6 +761,7 @@ function Findings() {
                   <th>Finding</th>
                   <th>Service</th>
                   <th>Resource</th>
+                  <th>Region</th>
                   <th>Status</th>
                   <th>Detected</th>
                   <th></th>
@@ -835,6 +836,12 @@ function Findings() {
                           finding.security_group ||
                           finding.user ||
                           "AWS Resource"}
+                      </span>
+                    </td>
+
+                    <td>
+                      <span className="region-badge">
+                        {finding.region || (finding.evidence && finding.evidence.region) || "global"}
                       </span>
                     </td>
 
@@ -997,6 +1004,13 @@ function Findings() {
                 </div>
               )}
 
+              {(selectedFinding.region || selectedFinding.evidence?.region) && (
+                <div className="resource-meta">
+                  <span>Region</span>
+                  <strong>{selectedFinding.region || selectedFinding.evidence?.region}</strong>
+                </div>
+              )}
+
             </section>
 
             {/* What is wrong */}
@@ -1023,6 +1037,19 @@ function Findings() {
 
               <div className="evidence-box">
 
+                {selectedFinding.evidence && typeof selectedFinding.evidence === "object" ? (
+                  Object.entries(selectedFinding.evidence).map(([key, value]) => (
+                    <div className="evidence-row" key={`ev-${key}`}>
+                      <span>{key.replaceAll("_", " ")}</span>
+                      <strong>
+                        {typeof value === "object"
+                          ? JSON.stringify(value)
+                          : String(value)}
+                      </strong>
+                    </div>
+                  ))
+                ) : null}
+
                 {Object.entries(selectedFinding)
                   .filter(
                     ([key]) =>
@@ -1034,9 +1061,14 @@ function Findings() {
                         "recommendation",
                         "severity",
                         "status",
+                        "evidence",
+                        "description",
+                        "impact",
+                        "ai_analysis",
+                        "gemini_analysis",
                       ].includes(key)
                   )
-                  .slice(0, 12)
+                  .slice(0, 10)
                   .map(([key, value]) => (
 
                     <div

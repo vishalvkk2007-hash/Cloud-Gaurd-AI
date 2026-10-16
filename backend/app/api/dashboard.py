@@ -63,6 +63,7 @@ def dashboard(
 
             "risk_trend": [],
             "severity_distribution": {
+                "CRITICAL": 0,
                 "HIGH": 0,
                 "MEDIUM": 0,
                 "LOW": 0,
@@ -73,9 +74,13 @@ def dashboard(
                 "ec2": 0,
                 "s3": 0,
                 "iam": 0,
+                "rds": 0,
+                "vpc": 0,
+                "cloudtrail": 0,
             },
 
             "recent_scans": [],
+            "latest_scan": None,
         }
 
 
@@ -85,9 +90,6 @@ def dashboard(
     #
     # Projection:
     # Return only fields required by this dashboard.
-    #
-    # This avoids loading unrelated scan fields such as:
-    # generated_policies, metadata, timestamps, etc.
     # ========================================================
 
     scans = get_all_scans(
@@ -103,6 +105,12 @@ def dashboard(
             "resources": 1,
             "findings": 1,
             "scan_time": 1,
+            "status": 1,
+            "coverage": 1,
+            "failed_regions": 1,
+            "regional_failures": 1,
+            "regions_searched": 1,
+            "timestamp": 1,
         },
         limit=20,
         organization_id=organization_id,
@@ -123,6 +131,7 @@ def dashboard(
     recent_scans = []
 
     severity = {
+        "CRITICAL": 0,
         "HIGH": 0,
         "MEDIUM": 0,
         "LOW": 0,
@@ -133,15 +142,19 @@ def dashboard(
         "ec2": 0,
         "s3": 0,
         "iam": 0,
+        "rds": 0,
+        "vpc": 0,
+        "cloudtrail": 0,
     }
 
     risk_scores = []
-
     aws_accounts = set()
+    accounts_with_resources = set()
+    accounts_with_findings = set()
 
 
     # ========================================================
-    # PROCESS SCANS
+    # PROCESS SCANS (sorted newest to oldest)
     # ========================================================
 
     for scan in scans:
@@ -151,112 +164,26 @@ def dashboard(
 
 
         # ----------------------------------------------------
-        # RISK SCORE
+        # RISK SCORE & TREND (historical timeline)
         # ----------------------------------------------------
 
         try:
-
-            score = float(
-                scan.get(
-                    "risk_score",
-                    0
-                )
-            )
-
-        except (
-            ValueError,
-            TypeError
-        ):
-
+            score = float(scan.get("risk_score", 0) or 0)
+        except (ValueError, TypeError):
             score = 0
 
-
         risk_scores.append(score)
-
-
-        # ----------------------------------------------------
-        # RISK TREND
-        # ----------------------------------------------------
 
         risk_trend.append(
             {
                 "risk_score": score,
                 "scan_time": str(
-                    scan.get(
-                        "scan_time",
-                        "Unknown"
-                    )
-                )
+                    scan.get("scan_time")
+                    or scan.get("timestamp")
+                    or "Unknown"
+                ),
             }
         )
-
-
-        # ----------------------------------------------------
-        # RESOURCES
-        # ----------------------------------------------------
-
-        scan_resources = scan.get(
-            "resources",
-            {}
-        )
-
-        if not isinstance(
-            scan_resources,
-            dict
-        ):
-
-            scan_resources = {}
-
-
-        try:
-
-            resources["ec2"] += int(
-                scan_resources.get(
-                    "ec2",
-                    0
-                ) or 0
-            )
-
-        except (
-            ValueError,
-            TypeError
-        ):
-
-            pass
-
-
-        try:
-
-            resources["s3"] += int(
-                scan_resources.get(
-                    "s3",
-                    0
-                ) or 0
-            )
-
-        except (
-            ValueError,
-            TypeError
-        ):
-
-            pass
-
-
-        try:
-
-            resources["iam"] += int(
-                scan_resources.get(
-                    "iam",
-                    0
-                ) or 0
-            )
-
-        except (
-            ValueError,
-            TypeError
-        ):
-
-            pass
 
 
         # ----------------------------------------------------
@@ -264,106 +191,75 @@ def dashboard(
         # ----------------------------------------------------
 
         security_level = str(
-            scan.get(
-                "security_level",
-                ""
-            )
-            or ""
+            scan.get("security_level", "") or ""
         ).strip().lower()
 
-
         if security_level == "critical":
-
             critical_scans += 1
 
 
         # ----------------------------------------------------
-        # ACCOUNT
+        # ACCOUNT IDENTITY
         # ----------------------------------------------------
 
-        account_id = scan.get(
-            "account_id"
-        )
-
-        aws_account_id = scan.get(
-            "aws_account_id"
-        )
-
-        account = scan.get(
-            "account"
-        )
-
-        account_name = scan.get(
-            "account_name"
-        )
-
+        account_id = scan.get("account_id")
+        aws_account_id = scan.get("aws_account_id")
+        account = scan.get("account")
+        account_name = scan.get("account_name")
 
         if account_id:
-
-            aws_accounts.add(
-                f"internal:{account_id}"
-            )
-
+            account_key = f"internal:{account_id}"
         elif aws_account_id:
-
-            aws_accounts.add(
-                f"aws:{aws_account_id}"
-            )
-
+            account_key = f"aws:{aws_account_id}"
         elif account:
-
-            aws_accounts.add(
-                f"name:{account}"
-            )
-
+            account_key = f"name:{account}"
         elif account_name:
+            account_key = f"name:{account_name}"
+        else:
+            account_key = "default"
 
-            aws_accounts.add(
-                f"name:{account_name}"
-            )
+        aws_accounts.add(account_key)
 
 
         # ----------------------------------------------------
-        # FINDINGS
+        # RESOURCES: Latest scan per unique account only
+        # Prevents historical duplication/accumulation
         # ----------------------------------------------------
 
-        findings = scan.get(
-            "findings",
-            []
-        )
+        if account_key not in accounts_with_resources:
+            accounts_with_resources.add(account_key)
 
-        if not isinstance(
-            findings,
-            list
-        ):
-
-            findings = []
-
-
-        for finding in findings:
-
-            if not isinstance(
-                finding,
-                dict
-            ):
-
-                continue
+            scan_resources = scan.get("resources", {})
+            if isinstance(scan_resources, dict):
+                for res_key in ("ec2", "s3", "iam", "rds", "vpc", "cloudtrail"):
+                    try:
+                        resources[res_key] += int(
+                            scan_resources.get(res_key, 0) or 0
+                        )
+                    except (ValueError, TypeError):
+                        pass
 
 
-            severity_value = str(
-                finding.get(
-                    "severity",
-                    "INFO"
-                )
-                or "INFO"
-            ).strip().upper()
+        # ----------------------------------------------------
+        # FINDINGS / SEVERITY: Latest scan per unique account
+        # Prevents historical finding accumulation
+        # ----------------------------------------------------
 
+        if account_key not in accounts_with_findings:
+            accounts_with_findings.add(account_key)
 
-            if severity_value in severity:
+            findings = scan.get("findings", [])
+            if isinstance(findings, list):
+                for finding in findings:
+                    if not isinstance(finding, dict):
+                        continue
 
-                severity[
-                    severity_value
-                ] += 1
+                    severity_value = str(
+                        finding.get("severity", "INFO") or "INFO"
+                    ).strip().upper()
+
+                    if severity_value in severity:
+                        severity[severity_value] += 1
 
 
     # ========================================================
@@ -371,77 +267,62 @@ def dashboard(
     # ========================================================
 
     if risk_scores:
-
-        highest_risk = max(
-            risk_scores
-        )
-
-        lowest_risk = min(
-            risk_scores
-        )
-
-        average_risk = (
-            sum(risk_scores)
-            /
-            len(risk_scores)
-        )
-
-        average_risk = round(
-            average_risk,
-            2
-        )
+        highest_risk = max(risk_scores)
+        lowest_risk = min(risk_scores)
+        average_risk = round(sum(risk_scores) / len(risk_scores), 2)
 
 
     # ========================================================
     # TOTAL RESOURCES
     # ========================================================
 
-    total_resources = (
-        resources["ec2"]
-        +
-        resources["s3"]
-        +
-        resources["iam"]
-    )
+    total_resources = sum(resources.values())
 
 
     # ========================================================
-    # LATEST SCAN
+    # LATEST SCAN & SECURITY LEVEL
     # ========================================================
 
     latest_risk_score = 0
-
     latest_security_level = "Unknown"
-
+    latest_scan_info = None
 
     if scans:
-
-        latest_scan = scans[0]
+        first_scan = scans[0]
 
         try:
-
             latest_risk_score = float(
-                latest_scan.get(
-                    "risk_score",
-                    0
-                )
+                first_scan.get("risk_score", 0) or 0
             )
-
-        except (
-            ValueError,
-            TypeError
-        ):
-
+        except (ValueError, TypeError):
             latest_risk_score = 0
 
-
         latest_security_level = str(
-            latest_scan.get(
-                "security_level",
-                "Unknown"
-            )
-            or "Unknown"
+            first_scan.get("security_level", "Unknown") or "Unknown"
         )
+
+        latest_scan_info = {
+            "id": str(first_scan.get("_id", "")),
+            "account": first_scan.get(
+                "account",
+                first_scan.get(
+                    "aws_account_id",
+                    first_scan.get("account_name", "AWS Account"),
+                ),
+            ),
+            "status": str(first_scan.get("status", "completed")),
+            "coverage": str(first_scan.get("coverage", "COMPLETE")),
+            "failed_regions": first_scan.get("failed_regions", []),
+            "regional_failures": first_scan.get("regional_failures", {}),
+            "regions_searched": first_scan.get("regions_searched", []),
+            "scan_time": str(
+                first_scan.get("scan_time")
+                or first_scan.get("timestamp")
+                or "Unknown"
+            ),
+            "risk_score": latest_risk_score,
+            "security_level": latest_security_level,
+        }
 
 
     # ========================================================
@@ -449,23 +330,14 @@ def dashboard(
     # ========================================================
 
     if average_risk <= 20:
-
         security_level = "Excellent"
-
     elif average_risk <= 40:
-
         security_level = "Good"
-
     elif average_risk <= 60:
-
         security_level = "Medium"
-
     elif average_risk <= 80:
-
         security_level = "High"
-
     else:
-
         security_level = "Critical"
 
 
@@ -475,20 +347,15 @@ def dashboard(
 
     compliance_score = max(
         0,
-        round(
-            100 - average_risk,
-            2
-        )
+        round(100 - average_risk, 2)
     )
 
 
     # ========================================================
-    # CRITICAL FINDINGS
+    # CRITICAL FINDINGS (Combined CRITICAL + HIGH)
     # ========================================================
 
-    critical_findings = (
-        severity["HIGH"]
-    )
+    critical_findings = severity.get("CRITICAL", 0) + severity.get("HIGH", 0)
 
 
     # ========================================================
@@ -496,51 +363,27 @@ def dashboard(
     # ========================================================
 
     for scan in scans[:5]:
-
-        if not isinstance(
-            scan,
-            dict
-        ):
-
+        if not isinstance(scan, dict):
             continue
-
 
         recent_scans.append(
             {
-                "id": str(
-                    scan.get(
-                        "_id",
-                        ""
-                    )
-                ),
-
+                "id": str(scan.get("_id", "")),
                 "account": scan.get(
                     "account",
                     scan.get(
                         "aws_account_id",
-                        scan.get(
-                            "account_name",
-                            "AWS Account"
-                        )
-                    )
+                        scan.get("account_name", "AWS Account"),
+                    ),
                 ),
-
-                "risk_score": scan.get(
-                    "risk_score",
-                    0
-                ),
-
-                "security_level": scan.get(
-                    "security_level",
-                    "Unknown"
-                ),
-
+                "risk_score": scan.get("risk_score", 0),
+                "security_level": scan.get("security_level", "Unknown"),
                 "scan_time": str(
-                    scan.get(
-                        "scan_time",
-                        "Unknown"
-                    )
-                )
+                    scan.get("scan_time")
+                    or scan.get("timestamp")
+                    or "Unknown"
+                ),
+                "coverage": scan.get("coverage", "COMPLETE"),
             }
         )
 
@@ -550,65 +393,30 @@ def dashboard(
     # ========================================================
 
     return {
-
         # Basic dashboard statistics
-
         "total_scans": len(scans),
-
-        "latest_risk_score":
-            latest_risk_score,
-
-        "average_risk_score":
-            average_risk,
-
-        "security_level":
-            security_level,
-
-        "aws_accounts":
-            len(aws_accounts),
-
+        "latest_risk_score": latest_risk_score,
+        "average_risk_score": average_risk,
+        "security_level": security_level,
+        "aws_accounts": len(aws_accounts),
 
         # Resource statistics
-
-        "total_resources":
-            total_resources,
-
-        "critical_findings":
-            critical_findings,
-
-        "compliance_score":
-            compliance_score,
-
+        "total_resources": total_resources,
+        "critical_findings": critical_findings,
+        "compliance_score": compliance_score,
 
         # Risk statistics
-
-        "highest_risk":
-            highest_risk,
-
-        "lowest_risk":
-            lowest_risk,
-
-        "average_risk":
-            average_risk,
-
-        "critical_scans":
-            critical_scans,
-
+        "highest_risk": highest_risk,
+        "lowest_risk": lowest_risk,
+        "average_risk": average_risk,
+        "critical_scans": critical_scans,
 
         # Charts
+        "risk_trend": risk_trend,
+        "severity_distribution": severity,
+        "resource_distribution": resources,
 
-        "risk_trend":
-            risk_trend,
-
-        "severity_distribution":
-            severity,
-
-        "resource_distribution":
-            resources,
-
-
-        # Recent scans
-
-        "recent_scans":
-            recent_scans,
+        # Recent scans and latest scan metadata
+        "recent_scans": recent_scans,
+        "latest_scan": latest_scan_info,
     }

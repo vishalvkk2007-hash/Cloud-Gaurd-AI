@@ -180,3 +180,14 @@
   color: #03131c !important;
   box-shadow: 0 10px 24px rgba(34, 174, 225, 0.24) !important;
 }
+
+.progress-bar.is-indeterminate .progress-fill.progress-pulse {
+  background: linear-gradient(90deg, #10b981 0%, #38bdf8 50%, #10b981 100%) !important;
+  background-size: 200% 100% !important;
+  animation: scanProgressPulse 1.8s ease-in-out infinite !important;
+}
+
+@keyframes scanProgressPulse {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
