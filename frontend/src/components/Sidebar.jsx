@@ -9,8 +9,6 @@ import {
   FileText,
   Bot,
   Settings,
-  LogOut,
-  UserCircle,
   Activity,
   Search,
   Network,
@@ -37,63 +35,7 @@ function Sidebar() {
   const [open, setOpen] = useState(false);
   const [awsStatus, setAwsStatus] = useState("loading");
 
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("user") || "{}");
-    } catch {
-      return {};
-    }
-  });
 
-  const [verifiedRole, setVerifiedRole] = useState("");
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const loadOrgRole = async () => {
-      const orgId = currentUser.organization || currentUser.organization_id;
-      const userId = currentUser._id || currentUser.id;
-
-      if (!orgId || !userId) return;
-
-      try {
-        const res = await api.get(`/organizations/${orgId}/members`);
-        if (!isMounted) return;
-        const memberList = res.data?.members || [];
-        const currentMember = memberList.find(
-          (m) => String(m.user_id) === String(userId)
-        );
-        if (currentMember?.role) {
-          setVerifiedRole(currentMember.role);
-        }
-      } catch {
-        // Safe fallback if org members call fails or user lacks org context
-      }
-    };
-
-    loadOrgRole();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [currentUser]);
-
-  const formatRole = (roleStr) => {
-    if (!roleStr) return "Member";
-    const lower = String(roleStr).toLowerCase().trim();
-    if (lower === "owner") return "Owner";
-    if (lower === "admin" || lower === "administrator") return "Admin";
-    if (lower === "viewer") return "Viewer";
-    return lower.charAt(0).toUpperCase() + lower.slice(1);
-  };
-
-  const displayName =
-    currentUser.name ||
-    currentUser.displayName ||
-    (currentUser.email ? currentUser.email.split("@")[0] : "User");
-
-  const displayEmail = currentUser.email || "";
-  const displayRole = formatRole(verifiedRole || currentUser.role);
 
 
   // ============================================================
@@ -274,20 +216,7 @@ function Sidebar() {
   };
 
 
-  // ============================================================
-  // LOGOUT
-  // ============================================================
 
-  const handleLogout = () => {
-
-    localStorage.removeItem("token");
-    localStorage.removeItem("access_token");
-    localStorage.removeItem("user");
-    localStorage.removeItem("organization_id");
-
-    window.location.href = "/";
-
-  };
 
 
   // ============================================================
@@ -348,22 +277,10 @@ function Sidebar() {
 
           {/* BRAND */}
 
-          <div className="logo">
+          <div className="logo" title="CloudGuardAI" aria-label="CloudGuardAI">
 
             <div className="logo-icon">
-              <ShieldCheck size={34} />
-            </div>
-
-            <div>
-
-              <h2>
-                CloudGuardAI
-              </h2>
-
-              <p>
-                Enterprise Security Platform
-              </p>
-
+              <ShieldCheck size={26} aria-hidden="true" />
             </div>
 
           </div>
@@ -440,45 +357,7 @@ function Sidebar() {
         <div className="sidebar-footer">
 
 
-          {/* USER */}
 
-          <div className="user-card">
-
-            <div className="avatar">
-              <UserCircle size={32} />
-            </div>
-
-            <div className="user-info">
-
-              <h4 title={displayName}>
-                {displayName}
-              </h4>
-
-              <p title={displayEmail ? `${displayRole} • ${displayEmail}` : displayRole}>
-                <span className="user-role-badge">{displayRole}</span>
-                {displayEmail ? ` • ${displayEmail}` : ""}
-              </p>
-
-            </div>
-
-          </div>
-
-
-          {/* LOGOUT */}
-
-          <button
-            type="button"
-            className="logout-btn"
-            onClick={handleLogout}
-          >
-
-            <LogOut size={18} />
-
-            <span>
-              Logout
-            </span>
-
-          </button>
 
 
           {/* VERSION */}

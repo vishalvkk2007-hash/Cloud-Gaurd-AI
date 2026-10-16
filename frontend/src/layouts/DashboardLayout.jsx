@@ -1,6 +1,16 @@
-import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState, useCallback, useRef } from "react";
-import { Bell, Moon, Search, ShieldCheck, Sun } from "lucide-react";
+import {
+  Bell,
+  ChevronDown,
+  LogOut,
+  Moon,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sun,
+  Users,
+} from "lucide-react";
 
 import Sidebar from "../components/Sidebar";
 import api from "../services/api";
@@ -230,6 +240,124 @@ function DashboardLayout({ theme, toggleTheme }) {
     const query = search.trim();
     if (!query) return;
     navigate(`/findings?search=${encodeURIComponent(query)}`);
+  };
+
+  // ============================================================
+  // USER PROFILE & ROLE
+  // ============================================================
+
+  const [currentUser] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("user") || "{}");
+    } catch {
+      return {};
+    }
+  });
+
+  const [verifiedRole, setVerifiedRole] = useState("");
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef(null);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadOrgRole = async () => {
+      const orgId = currentUser.organization || currentUser.organization_id;
+      const userId = currentUser._id || currentUser.id;
+
+      if (!orgId || !userId) return;
+
+      try {
+        const res = await api.get(`/organizations/${orgId}/members`);
+        if (!isMounted) return;
+        const memberList = res.data?.members || [];
+        const currentMember = memberList.find(
+          (m) => String(m.user_id) === String(userId)
+        );
+        if (currentMember?.role) {
+          setVerifiedRole(currentMember.role);
+        }
+      } catch {
+        // Safe fallback if org members call fails or user lacks org context
+      }
+    };
+
+    loadOrgRole();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [currentUser]);
+
+  const formatRole = (roleStr) => {
+    if (!roleStr) return "Member";
+    const lower = String(roleStr).toLowerCase().trim();
+    if (lower === "owner") return "Owner";
+    if (lower === "admin" || lower === "administrator") return "Admin";
+    if (lower === "viewer") return "Viewer";
+    return lower.charAt(0).toUpperCase() + lower.slice(1);
+  };
+
+  const displayName =
+    currentUser.name ||
+    currentUser.displayName ||
+    (currentUser.email ? currentUser.email.split("@")[0] : "User");
+
+  const displayEmail = currentUser.email || "";
+  const displayRole = formatRole(verifiedRole || currentUser.role);
+
+  const getInitials = (name) => {
+    if (!name) return "U";
+    const parts = name.trim().split(/\s+/);
+    if (parts.length >= 2) {
+      return (parts[0][0] + parts[1][0]).toUpperCase();
+    }
+    return parts[0].slice(0, 2).toUpperCase();
+  };
+  const userInitials = getInitials(displayName);
+
+  // Close menus on outside click or escape key
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (
+        profileMenuRef.current &&
+        !profileMenuRef.current.contains(event.target)
+      ) {
+        setProfileMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setProfileMenuOpen(false);
+        setOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
+
+  // Close menus on route change
+  useEffect(() => {
+    setProfileMenuOpen(false);
+    setOpen(false);
+  }, [location.pathname]);
+
+  // Logout handler
+  const handleLogout = () => {
+    localStorage.removeItem("token");
+    localStorage.removeItem("access_token");
+    localStorage.removeItem("accessToken");
+    localStorage.removeItem("jwt");
+    localStorage.removeItem("user");
+    localStorage.removeItem("organization_id");
+    window.location.href = "/";
   };
 
 
@@ -722,17 +850,115 @@ function DashboardLayout({ theme, toggleTheme }) {
 
 
             {/* ==================================================
-                USER PROFILE
+                USER PROFILE & DROPDOWN
             ================================================== */}
 
-            <button
-              type="button"
-              className="profile"
-              title="Administrator"
-              aria-label="Open administrator profile"
-            >
-              A
-            </button>
+            <div className="profile-menu-wrapper" ref={profileMenuRef}>
+
+              <button
+                type="button"
+                className={`profile-trigger ${profileMenuOpen ? "is-active" : ""}`}
+                onClick={() => {
+                  setProfileMenuOpen((prev) => !prev);
+                  if (open) setOpen(false);
+                }}
+                aria-label={`User account menu for ${displayName}`}
+                aria-expanded={profileMenuOpen}
+                aria-haspopup="true"
+              >
+
+                <div className="profile-avatar" aria-hidden="true">
+                  {userInitials}
+                </div>
+
+                <div className="profile-meta">
+                  <span className="profile-name" title={displayName}>
+                    {displayName}
+                  </span>
+                  <span className="profile-role">
+                    {displayRole}
+                  </span>
+                </div>
+
+                <ChevronDown
+                  size={14}
+                  className={`profile-chevron ${profileMenuOpen ? "is-open" : ""}`}
+                  aria-hidden="true"
+                />
+
+              </button>
+
+              {profileMenuOpen && (
+                <div
+                  className="profile-dropdown"
+                  role="menu"
+                  aria-label="User account menu"
+                >
+
+                  <div className="profile-dropdown-header">
+                    <div className="profile-dropdown-avatar" aria-hidden="true">
+                      {userInitials}
+                    </div>
+
+                    <div className="profile-dropdown-user">
+                      <div className="profile-dropdown-name" title={displayName}>
+                        {displayName}
+                      </div>
+
+                      {displayEmail && (
+                        <div className="profile-dropdown-email" title={displayEmail}>
+                          {displayEmail}
+                        </div>
+                      )}
+
+                      <span className="profile-role-badge">
+                        {displayRole}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="profile-dropdown-divider" />
+
+                  <div className="profile-dropdown-links">
+                    <Link
+                      to="/settings"
+                      className="profile-dropdown-item"
+                      role="menuitem"
+                      onClick={() => setProfileMenuOpen(false)}
+                    >
+                      <Settings size={15} aria-hidden="true" />
+                      <span>Settings &amp; Profile</span>
+                    </Link>
+
+                    <Link
+                      to="/team-members"
+                      className="profile-dropdown-item"
+                      role="menuitem"
+                      onClick={() => setProfileMenuOpen(false)}
+                    >
+                      <Users size={15} aria-hidden="true" />
+                      <span>Team Members</span>
+                    </Link>
+                  </div>
+
+                  <div className="profile-dropdown-divider" />
+
+                  <div className="profile-dropdown-footer">
+                    <button
+                      type="button"
+                      className="profile-dropdown-logout"
+                      role="menuitem"
+                      onClick={handleLogout}
+                    >
+                      <LogOut size={15} aria-hidden="true" />
+                      <span>Logout</span>
+                    </button>
+                  </div>
+
+                </div>
+              )}
+
+            </div>
 
 
           </div>
