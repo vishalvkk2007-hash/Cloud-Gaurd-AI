@@ -164,103 +164,95 @@ function Sidebar() {
 
 
   // ============================================================
-  // SIDEBAR MENU
+  // SIDEBAR MENU (LOGICALLY GROUPED)
   // ============================================================
 
-  const menu = [
-
+  const menuSections = [
     {
-      name: "Dashboard",
-      path: "/dashboard",
-      icon: <LayoutDashboard size={20} />,
+      title: "Operations",
+      items: [
+        {
+          name: "Dashboard",
+          path: "/dashboard",
+          icon: <LayoutDashboard size={19} />,
+        },
+        {
+          name: "Findings",
+          path: "/findings",
+          icon: <Search size={19} />,
+        },
+        {
+          name: "Cloud Scans",
+          path: "/history",
+          icon: <Cloud size={19} />,
+        },
+      ],
     },
-
     {
-      name: "Findings",
-      path: "/findings",
-      icon: <Search size={20} />,
+      title: "AWS Inventory",
+      items: [
+        {
+          name: "EC2 Instances",
+          path: "/ec2-instances",
+          icon: <Server size={19} />,
+        },
+        {
+          name: "S3 Buckets",
+          path: "/s3-resources",
+          icon: <Database size={19} />,
+        },
+        {
+          name: "RDS Databases",
+          path: "/rds-resources",
+          icon: <HardDrive size={19} />,
+        },
+        {
+          name: "VPC & Networks",
+          path: "/network-resources",
+          icon: <Layers size={19} />,
+        },
+        {
+          name: "IAM Management",
+          path: "/iam-management",
+          icon: <Users size={19} />,
+        },
+      ],
     },
-
     {
-      name: "Cloud Scan",
-      path: "/history",
-      icon: <Cloud size={20} />,
+      title: "Security & Posture",
+      items: [
+        {
+          name: "Security Center",
+          path: "/security-center",
+          icon: <ShieldCheck size={19} />,
+        },
+        {
+          name: "Security Graph",
+          path: "/security-graph",
+          icon: <Network size={19} />,
+        },
+        {
+          name: "Reports",
+          path: "/reports",
+          icon: <FileText size={19} />,
+        },
+      ],
     },
-
     {
-      name: "EC2 Instances",
-      path: "/ec2-instances",
-      icon: <Server size={20} />,
+      title: "Organization",
+      items: [
+        {
+          name: "Team Members",
+          path: "/team-members",
+          icon: <Users size={19} />,
+        },
+        {
+          name: "Settings",
+          path: "/settings",
+          icon: <Settings size={19} />,
+        },
+      ],
     },
-
-    {
-      name: "S3 Buckets",
-      path: "/s3-resources",
-      icon: <Database size={20} />,
-    },
-
-    {
-      name: "RDS Databases",
-      path: "/rds-resources",
-      icon: <HardDrive size={20} />,
-    },
-
-    {
-      name: "VPC & Networks",
-      path: "/network-resources",
-      icon: <Layers size={20} />,
-    },
-
-    {
-      name: "IAM Management",
-      path: "/iam-management",
-      icon: <Users size={20} />,
-    },
-
-    {
-      name: "Security Center",
-      path: "/security-center",
-      icon: <ShieldCheck size={20} />,
-    },
-
-    // ==========================================================
-    // SECURITY GRAPH
-    // ==========================================================
-
-    {
-      name: "Security Graph",
-      path: "/security-graph",
-      icon: <Network size={20} />,
-    },
-
-    {
-      name: "Reports",
-      path: "/reports",
-      icon: <FileText size={20} />,
-    },
-
-    {
-      name: "AI Assistant",
-      path: "/dashboard",
-      icon: <Bot size={20} />,
-    },
-
-    // ==========================================================
-    // SAAS TEAM MEMBERS
-    // ==========================================================
-
-    {
-      name: "Team Members",
-      path: "/team-members",
-      icon: <Users size={20} />,
-    },
-
-    {
-      name: "Settings",
-      path: "/settings",
-      icon: <Settings size={20} />,
-    },
-
   ];
 
 
@@ -406,38 +398,34 @@ function Sidebar() {
 
           <nav className="sidebar-menu" aria-label="Main navigation">
 
-            {menu.map((item) => (
-
-              <Link
-                key={item.name}
-                to={item.path}
-
-                className={
-                  isActive(item.path)
-                    ? "active"
-                    : ""
-                }
-                aria-current={isActive(item.path) ? "page" : undefined}
-
-                onClick={() => {
-
-                  if (mobile) {
-                    setOpen(false);
-                  }
-
-                }}
-              >
-
-                <span className="sidebar-icon">
-                  {item.icon}
-                </span>
-
-                <span>
-                  {item.name}
-                </span>
-
-              </Link>
-
+            {menuSections.map((section) => (
+              <div key={section.title} className="sidebar-section">
+                <span className="sidebar-section-label">{section.title}</span>
+                {section.items.map((item) => (
+                  <Link
+                    key={item.name}
+                    to={item.path}
+                    className={
+                      isActive(item.path)
+                        ? "active"
+                        : ""
+                    }
+                    aria-current={isActive(item.path) ? "page" : undefined}
+                    onClick={() => {
+                      if (mobile) {
+                        setOpen(false);
+                      }
+                    }}
+                  >
+                    <span className="sidebar-icon">
+                      {item.icon}
+                    </span>
+                    <span>
+                      {item.name}
+                    </span>
+                  </Link>
+                ))}
+              </div>
             ))}
 
           </nav>

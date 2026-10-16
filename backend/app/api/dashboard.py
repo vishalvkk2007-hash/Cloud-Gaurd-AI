@@ -53,6 +53,7 @@ def dashboard(
             "aws_accounts": 0,
 
             "total_resources": 0,
+            "total_findings": 0,
             "critical_findings": 0,
             "compliance_score": 100,
 
@@ -400,8 +401,9 @@ def dashboard(
         "security_level": security_level,
         "aws_accounts": len(aws_accounts),
 
-        # Resource statistics
+        # Resource & Finding statistics
         "total_resources": total_resources,
+        "total_findings": sum(severity.values()),
         "critical_findings": critical_findings,
         "compliance_score": compliance_score,
 

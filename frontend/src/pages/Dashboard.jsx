@@ -10,6 +10,7 @@ import {
   Cloud,
   Gauge,
   Plus,
+  Radar,
   ShieldAlert,
 } from "lucide-react";
 import {
@@ -318,47 +319,60 @@ function Dashboard() {
       )
     : "—";
 
-  const protectedResources = hasAccountAndScan
+  const criticalFindingsCount = hasAccountAndScan
     ? (
-        dashboard?.protected_resources ??
+        dashboard?.critical_findings ??
+        findings.filter((f) => {
+          const s = String(f?.severity || "").toUpperCase();
+          return s === "CRITICAL" || s === "HIGH";
+        }).length
+      )
+    : 0;
+
+  const discoveredResources = hasAccountAndScan
+    ? (
         dashboard?.total_resources ??
-        "—"
+        dashboard?.protected_resources ??
+        resourceData.reduce((acc, curr) => acc + curr.value, 0)
       )
     : "—";
 
-  const rawComplianceScore = hasAccountAndScan
+  const discoveredServicesCount = resourceData.length;
+
+  const riskScore = hasAccountAndScan
     ? (
-        dashboard?.compliance_score ??
-        dashboard?.compliance ??
+        dashboard?.latest_risk_score ??
+        dashboard?.risk_score ??
+        latestScan?.risk_score ??
         null
       )
     : null;
 
-  const complianceScore = rawComplianceScore;
-
-  /*
-   * SECURITY SCORE
-   *
-   * First use dashboard.security_score.
-   * If that is not available, use the latest scan's risk_score.
-   *
-   * Your completed scan is returning:
-   * risk_score = 64.29
-   */
-  const securityScore = hasAccountAndScan
+  const securityLevel = hasAccountAndScan
     ? (
-        dashboard?.security_score ??
-        latestScan?.risk_score ??
-        "—"
+        dashboard?.security_level ??
+        latestScan?.security_level ??
+        (riskScore != null
+          ? riskScore <= 20
+            ? "Excellent"
+            : riskScore <= 40
+            ? "Good"
+            : riskScore <= 60
+            ? "Medium"
+            : riskScore <= 80
+            ? "High"
+            : "Critical"
+          : "—")
       )
     : "—";
 
-  const hasSecurityScore =
-    hasAccountAndScan &&
-    (
-      dashboard?.security_score != null ||
-      latestScan?.risk_score != null
-    );
+  const scanCoverage = hasAccountAndScan
+    ? (latestScan?.coverage || "COMPLETE")
+    : "—";
+
+  const failedRegionsCount = Array.isArray(latestScan?.failed_regions)
+    ? latestScan.failed_regions.length
+    : 0;
 
   if (loading) {
     return (
@@ -487,6 +501,13 @@ function Dashboard() {
               </strong>
             </span>
 
+            <span>
+              Last scan{" "}
+              <strong>
+                {latestScanTimestamp ? formatAge(latestScanTimestamp) : "None"}
+              </strong>
+            </span>
+
             {latestScan?.coverage && (
               <span>
                 Coverage{" "}
@@ -545,78 +566,104 @@ function Dashboard() {
         aria-label="Key security metrics"
       >
 
-        {/* SECURITY SCORE */}
+        {/* SECURITY POSTURE */}
         <MetricCard
           icon={Gauge}
-          title="Security score"
-          value={securityScore}
+          title="Security posture"
+          value={hasAccountAndScan ? securityLevel : "—"}
           suffix={
-            hasSecurityScore
-              ? "/ 100"
+            hasAccountAndScan && riskScore != null
+              ? ` (${Math.round(riskScore)} risk)`
               : ""
           }
           note={
             !connectedAccount
               ? "Connect AWS to begin"
               : hasScanData
-                ? "Latest completed scan"
-                : "Run a scan to see score"
+                ? "Evaluated from latest scan"
+                : "Run a scan to evaluate posture"
           }
-          color="blue"
+          color={
+            !hasAccountAndScan
+              ? "blue"
+              : securityLevel === "Excellent" || securityLevel === "Good"
+              ? "green"
+              : securityLevel === "Medium"
+              ? "orange"
+              : "red"
+          }
         />
 
-        {/* SECURITY FINDINGS */}
+        {/* ACTIVE FINDINGS */}
         <MetricCard
           icon={ShieldAlert}
-          title="Security findings"
+          title="Active findings"
           value={totalFindings}
           note={
             !connectedAccount
               ? "Connect AWS to begin"
               : hasScanData
-                ? "Latest scan findings"
-                : "Run a scan to see findings"
+                ? criticalFindingsCount > 0
+                  ? `${criticalFindingsCount} Critical / High priority`
+                  : "0 critical or high priority"
+                : "Run a scan to detect findings"
           }
-          color="red"
+          color={
+            !hasAccountAndScan
+              ? "blue"
+              : criticalFindingsCount > 0
+              ? "red"
+              : totalFindings > 0
+              ? "orange"
+              : "green"
+          }
         />
 
-        {/* PROTECTED RESOURCES */}
+        {/* DISCOVERED RESOURCES */}
         <MetricCard
           icon={Boxes}
-          title="Protected resources"
-          value={protectedResources}
+          title="Discovered resources"
+          value={discoveredResources}
           note={
             !connectedAccount
               ? "Connect AWS to begin"
               : hasScanData
-                ? "Discovered in AWS"
-                : "Run a scan to discover resources"
+                ? discoveredServicesCount > 0
+                  ? `Across ${discoveredServicesCount} AWS services`
+                  : "Discovered in AWS"
+                : "Run a scan to discover inventory"
           }
           color="cyan"
         />
 
-        {/* COMPLIANCE */}
+        {/* SCAN COVERAGE */}
         <MetricCard
-          icon={ClipboardCheck}
-          title="Compliance"
-          value={
-            complianceScore == null
-              ? "—"
-              : complianceScore
-          }
+          icon={Radar}
+          title="Scan coverage"
+          value={scanCoverage}
           suffix={
-            complianceScore == null
-              ? ""
-              : "%"
+            failedRegionsCount > 0
+              ? ` (${failedRegionsCount} partial)`
+              : ""
           }
           note={
             !connectedAccount
               ? "Connect AWS to begin"
               : hasScanData
-                ? "Latest compliance score"
-                : "Run a scan to see compliance"
+                ? latestScanTimestamp
+                  ? `Last scan ${formatAge(latestScanTimestamp)}`
+                  : "Latest scan completed"
+                : "No scans completed yet"
           }
-          color="purple"
+          color={
+            !hasAccountAndScan
+              ? "blue"
+              : scanCoverage === "COMPLETE"
+              ? "green"
+              : scanCoverage === "PARTIAL"
+              ? "orange"
+              : "red"
+          }
         />
 
       </section>

@@ -68,52 +68,9 @@ function ScanProgressModal({
 
 
     // =====================================
-    // PROGRESS
+    // REAL SCAN STATUS (NO FABRICATED %)
     // =====================================
 
-    let progress = 10;
-
-    let currentStep = 0;
-
-
-    if (isQueued) {
-
-        progress = 10;
-        currentStep = 0;
-
-    }
-
-
-    else if (isRunning) {
-
-        progress = 55;
-        currentStep = 3;
-
-    }
-
-
-    else if (isRetrying) {
-
-        progress = 45;
-        currentStep = 2;
-
-    }
-
-
-    else if (isCompleted) {
-
-        progress = 100;
-        currentStep = steps.length - 1;
-
-    }
-
-
-    else if (isFailed) {
-
-        progress = 100;
-        currentStep = 0;
-
-    }
 
 
     // =====================================
@@ -207,13 +164,13 @@ function ScanProgressModal({
                 <div className="progress-text">
 
                     {isCompleted
-                        ? "100% Completed"
+                        ? "Scan Completed"
                         : isFailed
                         ? "Scan Failed"
                         : isRunning
                         ? "Scanning AWS resources..."
                         : isRetrying
-                        ? "Retrying..."
+                        ? "Retrying scan operation..."
                         : "Queued..."}
 
                 </div>
@@ -226,14 +183,8 @@ function ScanProgressModal({
                         steps.map(
                             (step, index) => {
 
-                                const stepCompleted =
-                                    isCompleted ||
-                                    index < currentStep;
-
-                                const stepActive =
-                                    !isCompleted &&
-                                    !isFailed &&
-                                    index === currentStep;
+                                const stepCompleted = isCompleted;
+                                const stepActive = !isCompleted && !isFailed && (isRunning || isRetrying);
 
 
                                 return (
@@ -247,6 +198,8 @@ function ScanProgressModal({
                                                 ? "completed"
                                                 : stepActive
                                                 ? "active"
+                                                : isFailed
+                                                ? "failed"
                                                 : ""
                                         }`}
 
@@ -263,6 +216,10 @@ function ScanProgressModal({
                                                     : stepActive
 
                                                     ? "●"
+
+                                                    : isFailed
+
+                                                    ? "✕"
 
                                                     : "○"
 

@@ -231,7 +231,9 @@
 }
 .ops-metric-card.is-blue::before { background: linear-gradient(90deg, var(--dash-accent-blue), transparent); }
 .ops-metric-card.is-red::before { background: linear-gradient(90deg, var(--dash-critical), transparent); }
-.ops-metric-card.is-cyan::before { background: linear-gradient(90deg, var(--dash-success), transparent); }
+.ops-metric-card.is-cyan::before { background: linear-gradient(90deg, var(--dash-accent-cyan), transparent); }
+.ops-metric-card.is-green::before { background: linear-gradient(90deg, var(--dash-success), transparent); }
+.ops-metric-card.is-orange::before { background: linear-gradient(90deg, var(--dash-high), transparent); }
 .ops-metric-card.is-purple::before { background: linear-gradient(90deg, var(--dash-purple), transparent); }
 
 .ops-metric-heading {
