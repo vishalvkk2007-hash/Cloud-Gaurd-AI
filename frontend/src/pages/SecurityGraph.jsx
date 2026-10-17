@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CircleDot,
   Cloud,
+  Copy,
   Database,
   ExternalLink,
   Eye,
@@ -34,553 +35,72 @@ import {
 
 import api from "../services/api";
 
+import {
+  LAYER_DEFINITIONS,
+  NODE_WIDTH,
+  NODE_HEIGHT,
+  RELATIONSHIP_COLORS,
+  buildGraphLayout,
+  compact,
+  computeEdgePath,
+  extractAccountId,
+  filterGraphData,
+  fitToViewport,
+  formatDate,
+  getArray,
+  getEdgeSource,
+  getEdgeTarget,
+  getEdgeType,
+  getEvidence,
+  getNodeId,
+  getNodeName,
+  getNodeService,
+  getNodeType,
+  getRelationshipColor,
+  getSeverity,
+  getSeverityClass,
+  isFindingNode,
+  isVerifiedEdge,
+  isVpcSubnetRelated,
+  number,
+  text,
+  upper,
+} from "./graphLayout.js";
+
 import "./SecurityGraph.css";
 
-
 // ============================================================
-// CONSTANTS
+// CONSTANTS & ICONS
 // ============================================================
 
 const GRAPH_API = "/security-graph";
 
-const MAX_VISIBLE_NODES = 120;
-
-const NODE_WIDTH = 190;
-const NODE_HEIGHT = 58;
-
-const RELATIONSHIP_COLORS = {
-  EXPOSES: "#fb7185",
-  ASSUMES_ROLE: "#a78bfa",
-  GRANTS: "#fbbf24",
-  TRUSTS: "#2dd4bf",
-  CONNECTED_TO: "#38bdf8",
-  CONTAINS: "#93c5fd",
-  ASSOCIATED_WITH: "#94a3b8",
-};
-
 const NODE_ICONS = {
   INTERNET: Cloud,
   PUBLIC_INTERNET: Cloud,
-
   AWS_ACCOUNT: Shield,
-
   EC2: Server,
   EC2_INSTANCE: Server,
-
   SECURITY_GROUP: ShieldCheck,
   EC2_SECURITY_GROUP: ShieldCheck,
-
   IAM_ROLE: KeyRound,
   IAM_POLICY: KeyRound,
   IAM_USER: User,
   IAM_USER_POLICY: KeyRound,
-
   LAMBDA: Zap,
   LAMBDA_FUNCTION: Zap,
-
   RDS: Database,
   RDS_DATABASE: Database,
-
   VPC: Network,
   SUBNET: Network,
-
   INTERNET_GATEWAY: Cloud,
   ROUTE_TABLE: Network,
-
   FINDING: AlertTriangle,
-
   RESOURCE: Layers3,
 };
 
-
-// ============================================================
-// HELPERS
-// ============================================================
-
-function text(value, fallback = "") {
-  if (
-    value === null ||
-    value === undefined
-  ) {
-    return fallback;
-  }
-
-  return String(value);
-}
-
-
-function upper(value, fallback = "") {
-  return text(value, fallback)
-    .trim()
-    .toUpperCase();
-}
-
-
-function number(value, fallback = 0) {
-  const parsed = Number(value);
-
-  return Number.isFinite(parsed)
-    ? parsed
-    : fallback;
-}
-
-
-function getArray(value) {
-  return Array.isArray(value)
-    ? value
-    : [];
-}
-
-
-function getNodeType(node) {
-  return upper(
-    node?.node_type ||
-      node?.type ||
-      node?.resource_type ||
-      "RESOURCE"
-  ).replaceAll(" ", "_");
-}
-
-
-function getNodeId(node) {
-  return text(
-    node?.node_id ||
-      node?.id ||
-      node?.resource_id ||
-      node?._id
-  );
-}
-
-
-function getNodeName(node) {
-  return text(
-    node?.resource_name ||
-      node?.name ||
-      node?.resource_id ||
-      node?.node_id ||
-      "Unknown resource"
-  );
-}
-
-
-function getNodeService(node) {
-  return upper(
-    node?.service ||
-      node?.aws_service ||
-      ""
-  );
-}
-
-
-function getEdgeType(edge) {
-  return upper(
-    edge?.relationship_type ||
-      edge?.type ||
-      edge?.relation ||
-      "ASSOCIATED_WITH"
-  ).replaceAll(" ", "_");
-}
-
-
-function getEdgeSource(edge) {
-  return text(
-    edge?.source ||
-      edge?.source_id ||
-      edge?.from
-  );
-}
-
-
-function getEdgeTarget(edge) {
-  return text(
-    edge?.target ||
-      edge?.target_id ||
-      edge?.to
-  );
-}
-
-
-function getEvidence(edge) {
-  const evidence =
-    edge?.evidence;
-
-  if (
-    evidence &&
-    typeof evidence === "object"
-  ) {
-    return evidence;
-  }
-
-  return {};
-}
-
-
-function isVerifiedEdge(edge) {
-  const evidence = getEvidence(edge);
-
-  return (
-    evidence?.verified === true ||
-    edge?.verified === true
-  );
-}
-
-
-function isFindingNode(node) {
-  return (
-    getNodeType(node) === "FINDING"
-  );
-}
-
-
-function getSeverity(node) {
-  return upper(
-    node?.severity ||
-      node?.signals?.severity ||
-      ""
-  );
-}
-
-
-function getSeverityClass(severity) {
-  switch (upper(severity)) {
-    case "CRITICAL":
-      return "critical";
-
-    case "HIGH":
-      return "high";
-
-    case "MEDIUM":
-      return "medium";
-
-    case "LOW":
-      return "low";
-
-    default:
-      return "info";
-  }
-}
-
-
 function getNodeIcon(type) {
-  return (
-    NODE_ICONS[type] ||
-    Layers3
-  );
-}
-
-
-function getRelationshipColor(type) {
-  return (
-    RELATIONSHIP_COLORS[type] ||
-    "#64748b"
-  );
-}
-
-
-function formatDate(value) {
-  if (!value) {
-    return "Unknown";
-  }
-
-  const date = new Date(value);
-
-  if (
-    Number.isNaN(
-      date.getTime()
-    )
-  ) {
-    return text(value);
-  }
-
-  return date.toLocaleString();
-}
-
-
-function compact(value) {
-  const valueText = text(value);
-
-  if (valueText.length <= 24) {
-    return valueText;
-  }
-
-  return `${valueText.slice(0, 11)}…${valueText.slice(-9)}`;
-}
-
-
-function extractAccountId(...sources) {
-  // CloudGuardAI internal account IDs are Mongo/ObjectId values.
-  // A 12-digit numeric value is the real AWS account ID and must NOT
-  // be sent to get_account(), which expects the internal account ID.
-  const isAwsAccountId = (value) => /^\d{12}$/.test(text(value));
-
-  for (const source of sources) {
-    if (!source || typeof source !== "object") {
-      continue;
-    }
-
-    const preferred =
-      source.cloudguard_account_id ||
-      source.cloudguardAccountId ||
-      source.account?.id ||
-      source.account?._id;
-
-    if (preferred && !isAwsAccountId(preferred)) {
-      return text(preferred);
-    }
-  }
-
-  // Fall back to the direct account identifier even when it is the
-  // real 12-digit AWS account ID. The security-correlation backend
-  // intentionally accepts both identifiers and resolves AWS IDs through
-  // the authenticated tenant boundary. This is important for graph nodes,
-  // because scan-level topology stores the AWS account number on each node.
-  for (const source of sources) {
-    if (!source || typeof source !== "object") {
-      continue;
-    }
-
-    const direct = source.account_id || source.accountId;
-
-    if (direct) {
-      return text(direct);
-    }
-  }
-
-  return "";
-}
-
-
-// ============================================================
-// GRAPH LAYOUT
-// ============================================================
-
-function buildGraphLayout(
-  nodes,
-  edges
-) {
-  const safeNodes =
-    nodes.slice(
-      0,
-      MAX_VISIBLE_NODES
-    );
-
-  const nodeMap =
-    new Map(
-      safeNodes.map(
-        (node) => [
-          getNodeId(node),
-          node,
-        ]
-      )
-    );
-
-  const safeEdges =
-    edges.filter(
-      (edge) =>
-        nodeMap.has(
-          getEdgeSource(edge)
-        ) &&
-        nodeMap.has(
-          getEdgeTarget(edge)
-        )
-    );
-
-  const adjacency =
-    new Map();
-
-  safeNodes.forEach(
-    (node) => {
-      adjacency.set(
-        getNodeId(node),
-        []
-      );
-    }
-  );
-
-  safeEdges.forEach(
-    (edge) => {
-      const source =
-        getEdgeSource(edge);
-
-      const target =
-        getEdgeTarget(edge);
-
-      if (
-        adjacency.has(source)
-      ) {
-        adjacency
-          .get(source)
-          .push(target);
-      }
-
-      if (
-        adjacency.has(target)
-      ) {
-        adjacency
-          .get(target)
-          .push(source);
-      }
-    }
-  );
-
-  // ----------------------------------------------------------
-  // Assign rough security-topology layers.
-  // ----------------------------------------------------------
-
-  const layerForNode =
-    (node) => {
-      const type =
-        getNodeType(node);
-
-      if (
-        type === "INTERNET" ||
-        type === "PUBLIC_INTERNET"
-      ) {
-        return 0;
-      }
-
-      if (
-        type === "AWS_ACCOUNT"
-      ) {
-        return 0;
-      }
-
-      if (
-        [
-          "VPC",
-          "SUBNET",
-          "INTERNET_GATEWAY",
-          "ROUTE_TABLE",
-        ].includes(type)
-      ) {
-        return 1;
-      }
-
-      if (
-        [
-          "SECURITY_GROUP",
-          "EC2_SECURITY_GROUP",
-        ].includes(type)
-      ) {
-        return 2;
-      }
-
-      if (
-        [
-          "EC2",
-          "EC2_INSTANCE",
-          "LAMBDA",
-          "LAMBDA_FUNCTION",
-          "RDS",
-          "RDS_DATABASE",
-        ].includes(type)
-      ) {
-        return 3;
-      }
-
-      if (
-        [
-          "IAM_ROLE",
-          "IAM_POLICY",
-          "IAM_USER",
-          "IAM_USER_POLICY",
-        ].includes(type)
-      ) {
-        return 4;
-      }
-
-      if (
-        type === "FINDING"
-      ) {
-        return 5;
-      }
-
-      return 3;
-    };
-
-  const layers = [];
-
-  safeNodes.forEach(
-    (node) => {
-      const layer =
-        layerForNode(node);
-
-      if (!layers[layer]) {
-        layers[layer] = [];
-      }
-
-      layers[layer].push(node);
-    }
-  );
-
-  const positions =
-    new Map();
-
-  const horizontalGap = 225;
-  const verticalGap = 92;
-
-  layers.forEach(
-    (layerNodes, layerIndex) => {
-      if (!layerNodes) {
-        return;
-      }
-
-      const totalWidth =
-        layerNodes.length *
-        horizontalGap;
-
-      const startX =
-        Math.max(
-          100,
-          600 -
-            totalWidth / 2
-        );
-
-      layerNodes.forEach(
-        (node, index) => {
-          const nodeId =
-            getNodeId(node);
-
-          const y =
-            80 +
-            index *
-              verticalGap;
-
-          positions.set(
-            nodeId,
-            {
-              x:
-                startX +
-                index *
-                  horizontalGap,
-              y:
-                layerIndex *
-                  145 +
-                y,
-            }
-          );
-        }
-      );
-    }
-  );
-
-  return {
-    nodes: safeNodes,
-    edges: safeEdges,
-    positions,
-    width: 1450,
-    height: Math.max(
-      800,
-      ...layers.map(
-        (layer) =>
-          layer
-            ? layer.length *
-                verticalGap +
-              150
-            : 0
-      )
-    ),
-  };
+  return NODE_ICONS[type] || Layers3;
 }
 
 
@@ -636,14 +156,29 @@ function SecurityGraph() {
   const [activeTab, setActiveTab] =
     useState("overview");
 
+  const [searchQuery, setSearchQuery] =
+    useState("");
+
   const [serviceFilter, setServiceFilter] =
     useState("ALL");
 
+  const [accountFilter, setAccountFilter] =
+    useState("ALL");
+
+  const [regionFilter, setRegionFilter] =
+    useState("ALL");
+
+  const [severityFilter, setSeverityFilter] =
+    useState("ALL");
+
   const [showFindings, setShowFindings] =
-    useState(true);
+    useState(false);
 
   const [verifiedOnly, setVerifiedOnly] =
     useState(true);
+
+  const [selectedAttackPathIndex, setSelectedAttackPathIndex] =
+    useState(0);
 
   const [selectedNode, setSelectedNode] =
     useState(null);
@@ -652,13 +187,25 @@ function SecurityGraph() {
     useState(null);
 
   const [zoom, setZoom] =
-    useState(0.6);
+    useState(0.85);
 
   const [pan, setPan] =
     useState({
       x: 0,
       y: 0,
     });
+
+  const [isDraggingState, setIsDraggingState] =
+    useState(false);
+
+  const canvasRef =
+    useRef(null);
+
+  const isDraggingRef =
+    useRef(false);
+
+  const dragStartRef =
+    useRef({ x: 0, y: 0 });
 
   // ----------------------------------------------------------
   // LOAD GRAPH
@@ -891,118 +438,104 @@ function SecurityGraph() {
     );
 
   // ============================================================
-  // SERVICE LIST
+  // FILTER OPTIONS (SERVICES, ACCOUNTS, REGIONS)
   // ============================================================
 
-  const services =
-    useMemo(() => {
-      const set =
-        new Set();
+  const services = useMemo(() => {
+    const set = new Set();
+    rawNodes.forEach((node) => {
+      const service = getNodeService(node);
+      if (service) set.add(service);
+    });
+    return ["ALL", ...Array.from(set).sort()];
+  }, [rawNodes]);
 
-      rawNodes.forEach(
-        (node) => {
-          const service =
-            getNodeService(node);
-
-          if (service) {
-            set.add(service);
-          }
-        }
+  const accounts = useMemo(() => {
+    const set = new Set();
+    rawNodes.forEach((node) => {
+      const acc = text(
+        node?.account_id ||
+          node?.accountId ||
+          node?.aws_account_id ||
+          node?.awsAccountId
       );
+      if (acc) set.add(acc);
+    });
+    return ["ALL", ...Array.from(set).sort()];
+  }, [rawNodes]);
 
-      return [
-        "ALL",
-        ...Array.from(set).sort(),
-      ];
-    }, [rawNodes]);
+  const regions = useMemo(() => {
+    const set = new Set();
+    rawNodes.forEach((node) => {
+      const reg = text(node?.region || node?.metadata?.region);
+      if (reg) set.add(reg);
+    });
+    return ["ALL", ...Array.from(set).sort()];
+  }, [rawNodes]);
+
+  const severities = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW"];
 
   // ============================================================
-  // FILTER NODES
+  // COUNTS PER INVESTIGATION VIEW
   // ============================================================
 
-  const filteredNodes =
-    useMemo(() => {
-      return rawNodes.filter(
-        (node) => {
-          if (
-            !showFindings &&
-            isFindingNode(node)
-          ) {
-            return false;
-          }
+  const overviewCount = useMemo(() => {
+    return rawNodes.filter((n) => !isFindingNode(n)).length;
+  }, [rawNodes]);
 
-          if (
-            serviceFilter !==
-              "ALL" &&
-            getNodeService(node) !==
-              serviceFilter
-          ) {
-            return false;
-          }
+  const vpcSubnetCount = useMemo(() => {
+    return rawNodes.filter((n) => isVpcSubnetRelated(n, rawEdges)).length;
+  }, [rawNodes, rawEdges]);
 
-          return true;
-        }
-      );
-    }, [
-      rawNodes,
-      showFindings,
+  const selectedAttackPath = useMemo(() => {
+    if (!attackPaths || attackPaths.length === 0) return null;
+    return attackPaths[selectedAttackPathIndex] || attackPaths[0];
+  }, [attackPaths, selectedAttackPathIndex]);
+
+  // ============================================================
+  // FILTERED GRAPH & DAG LAYOUT
+  // ============================================================
+
+  const filteredGraph = useMemo(() => {
+    return filterGraphData({
+      nodes: rawNodes,
+      edges: rawEdges,
+      mode: activeTab,
+      searchQuery,
       serviceFilter,
-    ]);
-
-  // ============================================================
-  // FILTER EDGES
-  // ============================================================
-
-  const filteredEdges =
-    useMemo(() => {
-      const nodeIds =
-        new Set(
-          filteredNodes.map(
-            getNodeId
-          )
-        );
-
-      return rawEdges.filter(
-        (edge) => {
-          if (
-            verifiedOnly &&
-            !isVerifiedEdge(edge)
-          ) {
-            return false;
-          }
-
-          return (
-            nodeIds.has(
-              getEdgeSource(edge)
-            ) &&
-            nodeIds.has(
-              getEdgeTarget(edge)
-            )
-          );
-        }
-      );
-    }, [
-      rawEdges,
-      filteredNodes,
+      accountFilter,
+      regionFilter,
+      severityFilter,
+      showFindings:
+        activeTab === "full-graph"
+          ? showFindings
+          : activeTab === "overview"
+            ? showFindings
+            : true,
       verifiedOnly,
-    ]);
+      selectedAttackPath,
+    });
+  }, [
+    rawNodes,
+    rawEdges,
+    activeTab,
+    searchQuery,
+    serviceFilter,
+    accountFilter,
+    regionFilter,
+    severityFilter,
+    showFindings,
+    verifiedOnly,
+    selectedAttackPath,
+  ]);
 
-  // ============================================================
-  // LAYOUT
-  // ============================================================
+  const layout = useMemo(
+    () => buildGraphLayout(filteredGraph.nodes, filteredGraph.edges),
+    [filteredGraph.nodes, filteredGraph.edges]
+  );
 
-  const layout =
-    useMemo(
-      () =>
-        buildGraphLayout(
-          filteredNodes,
-          filteredEdges
-        ),
-      [
-        filteredNodes,
-        filteredEdges,
-      ]
-    );
+  const attackPathNodeIds = filteredGraph.attackPathNodeIds;
+  const attackPathEdgeKeys = filteredGraph.attackPathEdgeKeys;
 
   // ============================================================
   // GRAPH STATISTICS
@@ -1112,26 +645,85 @@ function SecurityGraph() {
       false;
 
   // ============================================================
-  // RESET VIEW
+  // VIEWPORT FITTING & PAN/ZOOM HANDLERS
   // ============================================================
 
-  const resetView =
-    () => {
-      setZoom(0.6);
+  const resetView = useCallback(() => {
+    if (canvasRef.current) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const fitted = fitToViewport(rect.width, rect.height, layout);
+        setZoom(fitted.zoom);
+        setPan(fitted.pan);
+        setSelectedNode(null);
+        setSelectedEdge(null);
+        return;
+      }
+    }
+    setZoom(0.85);
+    setPan({ x: 0, y: 0 });
+    setSelectedNode(null);
+    setSelectedEdge(null);
+  }, [layout]);
 
-      setPan({
-        x: 0,
-        y: 0,
-      });
+  // Recalculate viewport fit when layout changes or graph is first loaded
+  useEffect(() => {
+    if (!canvasRef.current || !layout || layout.nodes.length === 0) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const fitted = fitToViewport(rect.width, rect.height, layout);
+      setZoom(fitted.zoom);
+      setPan(fitted.pan);
+    }
+  }, [layout]);
 
-      setSelectedNode(
-        null
-      );
+  // Handle wheel zoom smoothly without scrolling the outer page
+  useEffect(() => {
+    const container = canvasRef.current;
+    if (!container) return;
 
-      setSelectedEdge(
-        null
+    const onWheelZoom = (e) => {
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 0.08 : -0.08;
+      setZoom((prev) =>
+        Math.max(0.25, Math.min(1.8, Number((prev + step).toFixed(2))))
       );
     };
+
+    container.addEventListener("wheel", onWheelZoom, { passive: false });
+    return () => {
+      container.removeEventListener("wheel", onWheelZoom);
+    };
+  }, []);
+
+  const handleCanvasMouseDown = (e) => {
+    if (
+      e.target.closest(".graph-node") ||
+      e.target.closest(".graph-canvas-controls") ||
+      e.target.closest("button")
+    ) {
+      return;
+    }
+    isDraggingRef.current = true;
+    setIsDraggingState(true);
+    dragStartRef.current = {
+      x: e.clientX - pan.x,
+      y: e.clientY - pan.y,
+    };
+  };
+
+  const handleCanvasMouseMove = (e) => {
+    if (!isDraggingRef.current) return;
+    setPan({
+      x: Math.round(e.clientX - dragStartRef.current.x),
+      y: Math.round(e.clientY - dragStartRef.current.y),
+    });
+  };
+
+  const handleCanvasMouseUp = () => {
+    isDraggingRef.current = false;
+    setIsDraggingState(false);
+  };
 
   // ============================================================
   // NODE CLICK
@@ -1542,122 +1134,252 @@ function SecurityGraph() {
 
           <button
             type="button"
-            className={
-              activeTab === "overview"
-                ? "active"
-                : ""
-            }
-            onClick={() =>
-              setActiveTab(
-                "overview"
-              )
-            }
+            className={activeTab === "overview" ? "active" : ""}
+            onClick={() => setActiveTab("overview")}
+            title="Readable high-level resource topology"
           >
+            <Layers3 size={15} />
             Overview
+            <span className="tab-count">{overviewCount}</span>
           </button>
 
           <button
             type="button"
-            className={
-              activeTab ===
-              "attack-paths"
-                ? "active"
-                : ""
-            }
-            onClick={() =>
-              setActiveTab(
-                "attack-paths"
-              )
-            }
+            className={activeTab === "attack-paths" ? "active" : ""}
+            onClick={() => setActiveTab("attack-paths")}
+            title="Evidence-backed attack paths with step highlighting"
           >
+            <ShieldAlert size={15} />
             Attack Paths
+            <span className="tab-count">{backendAttackPathCount}</span>
+          </button>
 
-            <span className="tab-count">
-              {backendAttackPathCount}
-            </span>
+          <button
+            type="button"
+            className={activeTab === "resource-map" ? "active" : ""}
+            onClick={() => setActiveTab("resource-map")}
+            title="Group resources only where VPC/subnet relationships are verified"
+          >
+            <Network size={15} />
+            Resource Map
+            <span className="tab-count">{vpcSubnetCount}</span>
+          </button>
+
+          <button
+            type="button"
+            className={activeTab === "full-graph" ? "active" : ""}
+            onClick={() => {
+              setActiveTab("full-graph");
+              setShowFindings(true);
+            }}
+            title="Complete available topology with multi-dimensional filters"
+          >
+            <GitBranch size={15} />
+            Full Graph
+            <span className="tab-count">{rawNodes.length}</span>
           </button>
 
         </div>
 
 
-        {activeTab === "overview" && (
+        {activeTab === "full-graph" && (
           <div className="graph-filters">
+            <div className="graph-search-wrap">
+              <Search size={14} className="graph-search-icon" />
+              <input
+                type="text"
+                className="graph-search-input"
+                placeholder="Search resource name, ID, ARN..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="graph-search-clear"
+                  onClick={() => setSearchQuery("")}
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
 
             <label className="service-select-wrap">
-
-              <span>
-                Service
-              </span>
-
+              <span>Service</span>
               <select
-                value={
-                  serviceFilter
-                }
-                onChange={(event) =>
-                  setServiceFilter(
-                    event.target.value
-                  )
-                }
+                value={serviceFilter}
+                onChange={(e) => setServiceFilter(e.target.value)}
               >
-                {services.map(
-                  (service) => (
-                    <option
-                      key={service}
-                      value={service}
-                    >
-                      {service ===
-                      "ALL"
-                        ? "All Services"
-                        : service}
-                    </option>
-                  )
-                )}
+                {services.map((svc) => (
+                  <option key={svc} value={svc}>
+                    {svc === "ALL" ? "All Services" : svc}
+                  </option>
+                ))}
               </select>
-
             </label>
 
+            {accounts.length > 2 && (
+              <label className="filter-select-wrap">
+                <span>Account</span>
+                <select
+                  value={accountFilter}
+                  onChange={(e) => setAccountFilter(e.target.value)}
+                >
+                  {accounts.map((acc) => (
+                    <option key={acc} value={acc}>
+                      {acc === "ALL" ? "All Accounts" : compact(acc, 14)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {regions.length > 2 && (
+              <label className="filter-select-wrap">
+                <span>Region</span>
+                <select
+                  value={regionFilter}
+                  onChange={(e) => setRegionFilter(e.target.value)}
+                >
+                  {regions.map((reg) => (
+                    <option key={reg} value={reg}>
+                      {reg === "ALL" ? "All Regions" : reg}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <label className="filter-select-wrap">
+              <span>Severity</span>
+              <select
+                value={severityFilter}
+                onChange={(e) => setSeverityFilter(e.target.value)}
+              >
+                {severities.map((sev) => (
+                  <option key={sev} value={sev}>
+                    {sev === "ALL" ? "All Severities" : sev}
+                  </option>
+                ))}
+              </select>
+            </label>
 
             <label className="filter-check">
-
               <input
                 type="checkbox"
-                checked={
-                  showFindings
-                }
-                onChange={(event) =>
-                  setShowFindings(
-                    event.target.checked
-                  )
-                }
+                checked={showFindings}
+                onChange={(e) => setShowFindings(e.target.checked)}
               />
-
-              <span>
-                Findings
-              </span>
-
+              <span>Findings</span>
             </label>
-
 
             <label className="filter-check">
-
               <input
                 type="checkbox"
-                checked={
-                  verifiedOnly
-                }
-                onChange={(event) =>
-                  setVerifiedOnly(
-                    event.target.checked
-                  )
-                }
+                checked={verifiedOnly}
+                onChange={(e) => setVerifiedOnly(e.target.checked)}
               />
-
-              <span>
-                Verified only
-              </span>
-
+              <span>Verified only</span>
             </label>
 
+            {(searchQuery ||
+              serviceFilter !== "ALL" ||
+              accountFilter !== "ALL" ||
+              regionFilter !== "ALL" ||
+              severityFilter !== "ALL") && (
+              <button
+                type="button"
+                className="filter-reset-btn"
+                onClick={() => {
+                  setSearchQuery("");
+                  setServiceFilter("ALL");
+                  setAccountFilter("ALL");
+                  setRegionFilter("ALL");
+                  setSeverityFilter("ALL");
+                }}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        )}
+
+        {activeTab === "overview" && (
+          <div className="graph-filters">
+            <label className="service-select-wrap">
+              <span>Service</span>
+              <select
+                value={serviceFilter}
+                onChange={(e) => setServiceFilter(e.target.value)}
+              >
+                {services.map((svc) => (
+                  <option key={svc} value={svc}>
+                    {svc === "ALL" ? "All Services" : svc}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="filter-check">
+              <input
+                type="checkbox"
+                checked={showFindings}
+                onChange={(e) => setShowFindings(e.target.checked)}
+              />
+              <span>Findings</span>
+            </label>
+
+            <label className="filter-check">
+              <input
+                type="checkbox"
+                checked={verifiedOnly}
+                onChange={(e) => setVerifiedOnly(e.target.checked)}
+              />
+              <span>Verified only</span>
+            </label>
+          </div>
+        )}
+
+        {activeTab === "resource-map" && (
+          <div className="graph-filters">
+            <label className="service-select-wrap">
+              <span>Service</span>
+              <select
+                value={serviceFilter}
+                onChange={(e) => setServiceFilter(e.target.value)}
+              >
+                {services.map((svc) => (
+                  <option key={svc} value={svc}>
+                    {svc === "ALL" ? "All Services" : svc}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {accounts.length > 2 && (
+              <label className="filter-select-wrap">
+                <span>Account</span>
+                <select
+                  value={accountFilter}
+                  onChange={(e) => setAccountFilter(e.target.value)}
+                >
+                  {accounts.map((acc) => (
+                    <option key={acc} value={acc}>
+                      {acc === "ALL" ? "All Accounts" : compact(acc, 14)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <label className="filter-check">
+              <input
+                type="checkbox"
+                checked={verifiedOnly}
+                onChange={(e) => setVerifiedOnly(e.target.checked)}
+              />
+              <span>Verified only</span>
+            </label>
           </div>
         )}
 
@@ -1665,31 +1387,96 @@ function SecurityGraph() {
 
 
       {/* ======================================================
-          LOADING
+          LOADING & WORKSPACE
           ====================================================== */}
 
       {loading ? (
         <GraphLoading />
-      ) : activeTab ===
-        "attack-paths" ? (
-        <AttackPathsPanel
-          attackPaths={
-            attackPaths
-          }
-          analysis={
-            analysis
-          }
-          engineVersion={
-            engineVersion
-          }
-        />
       ) : (
+        <>
+          {activeTab === "attack-paths" && (
+            <div className="attack-path-hud">
+              <div className="attack-path-hud-top">
+                <div className="attack-path-hud-selector">
+                  <ShieldAlert size={16} color="#fb7185" />
+                  <strong>Verified Attack Paths:</strong>
+                  {attackPaths.length > 0 ? (
+                    <select
+                      value={selectedAttackPathIndex}
+                      onChange={(e) =>
+                        setSelectedAttackPathIndex(Number(e.target.value))
+                      }
+                    >
+                      {attackPaths.map((path, idx) => (
+                        <option key={idx} value={idx}>
+                          Path #{idx + 1}: {path.title || path.name || `Chain with ${path.nodes?.length || 0} steps`}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span>No attack paths detected</span>
+                  )}
+                </div>
+                {selectedAttackPath && (
+                  <span className="attack-step-badge">
+                    {selectedAttackPath.nodes?.length || 0} steps
+                  </span>
+                )}
+              </div>
 
-        /* ====================================================
-           MAIN GRAPH AREA
-           ==================================================== */
+              {selectedAttackPath?.description && (
+                <p className="attack-path-desc">{selectedAttackPath.description}</p>
+              )}
 
-        <section className="graph-workspace">
+              {selectedAttackPath?.nodes && selectedAttackPath.nodes.length > 0 && (
+                <div className="attack-path-stepper">
+                  {selectedAttackPath.nodes.map((stepNodeId, idx) => {
+                    const stepNode = rawNodes.find(
+                      (n) => getNodeId(n) === stepNodeId
+                    );
+                    const isSelected =
+                      selectedNode && getNodeId(selectedNode) === stepNodeId;
+                    return (
+                      <div key={stepNodeId} className="stepper-step">
+                        <button
+                          type="button"
+                          className={`stepper-node-btn ${isSelected ? "active" : ""}`}
+                          onClick={() => {
+                            if (stepNode) {
+                              handleNodeClick(stepNode);
+                            }
+                          }}
+                        >
+                          <span className="stepper-index">{idx + 1}</span>
+                          <span>{stepNode ? compact(getNodeName(stepNode), 18) : compact(stepNodeId, 18)}</span>
+                        </button>
+                        {idx < selectedAttackPath.nodes.length - 1 && (
+                          <span className="stepper-arrow">→</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === "resource-map" && (
+            <div className="resource-map-hud">
+              <div className="resource-map-hud-content">
+                <Network size={16} />
+                <span>
+                  <strong>VPC / Subnet Isolation Map:</strong> Showing {layout.nodes.length} resources with verified network containment (CONTAINS, HOSTS, CONNECTED_TO).
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* ====================================================
+             MAIN GRAPH AREA
+             ==================================================== */}
+
+          <section className="graph-workspace">
 
           {/* ================================================
               GRAPH PANEL
@@ -1778,7 +1565,16 @@ function SecurityGraph() {
                 GRAPH CANVAS
                 ============================================== */}
 
-            <div className="graph-canvas">
+            <div
+              ref={canvasRef}
+              className={`graph-canvas ${
+                isDraggingState ? "is-dragging" : ""
+              }`}
+              onMouseDown={handleCanvasMouseDown}
+              onMouseMove={handleCanvasMouseMove}
+              onMouseUp={handleCanvasMouseUp}
+              onMouseLeave={handleCanvasMouseUp}
+            >
 
               <div className="graph-canvas-controls">
 
@@ -1882,6 +1678,36 @@ function SecurityGraph() {
                         `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                     }}
                   >
+
+                    {/* ========================================
+                        TIER HEADERS / SWIMLANES
+                        ======================================== */}
+
+                    {layout.activeTiers?.map((tier) => {
+                      const def = LAYER_DEFINITIONS[tier.tierIndex];
+                      if (!def) return null;
+                      return (
+                        <div
+                          key={`tier-${tier.tierIndex}`}
+                          className="graph-tier-header"
+                          style={{
+                            left: tier.startX,
+                            top: 14,
+                            width: tier.tierWidth,
+                          }}
+                        >
+                          <span
+                            className="tier-dot"
+                            style={{
+                              backgroundColor: def.color,
+                              color: def.color,
+                            }}
+                          />
+                          <span className="tier-label">{def.label}</span>
+                          <span className="tier-count">{tier.nodes.length}</span>
+                        </div>
+                      );
+                    })}
 
                     {/* ========================================
                         EDGES
@@ -1990,63 +1816,35 @@ function SecurityGraph() {
                             selectedEdge ===
                             edge;
 
-                          const sourceX =
-                            source.x +
-                            NODE_WIDTH /
-                              2;
+                          const sourceId =
+                            getEdgeSource(edge);
+                          const targetId =
+                            getEdgeTarget(edge);
 
-                          const sourceY =
-                            source.y +
-                            NODE_HEIGHT /
-                              2;
+                          const isPathEdge =
+                            activeTab === "attack-paths" &&
+                            (attackPathEdgeKeys.has(`${sourceId}->${targetId}`) ||
+                              attackPathEdgeKeys.has(`${targetId}->${sourceId}`));
 
-                          const targetX =
-                            target.x +
-                            NODE_WIDTH /
-                              2;
-
-                          const targetY =
-                            target.y +
-                            NODE_HEIGHT /
-                              2;
-
-                          const dx =
-                            targetX -
-                            sourceX;
-
-                          const curve =
-                            Math.max(
-                              30,
-                              Math.abs(
-                                dx
-                              ) *
-                                0.18
-                            );
-
-                          const controlX =
-                            sourceX +
-                            dx /
-                              2;
+                          const isDimmedEdge =
+                            activeTab === "attack-paths" &&
+                            attackPathNodeIds.size > 0 &&
+                            !isPathEdge;
 
                           const path =
-                            `M ${sourceX} ${sourceY} C ${controlX} ${sourceY - curve}, ${controlX} ${targetY + curve}, ${targetX} ${targetY}`;
+                            computeEdgePath(
+                              source,
+                              target
+                            );
 
                           return (
                             <g
                               key={
                                 edge?.edge_id ||
                                 edge?.id ||
-                                `${getEdgeSource(
-                                  edge
-                                )}-${getEdgeTarget(
-                                  edge
-                                )}-${index}`
+                                `${sourceId}-${targetId}-${index}`
                               }
-                              className={
-                                isSelected
-                                  ? "graph-edge selected"
-                                  : "graph-edge"
-                              }
+                              className={`graph-edge ${isSelected ? "selected" : ""} ${isPathEdge ? "attack-path-edge" : ""} ${isDimmedEdge ? "attack-path-dimmed" : ""}`}
                               onClick={() =>
                                 handleEdgeClick(
                                   edge
@@ -2057,20 +1855,26 @@ function SecurityGraph() {
                               <path
                                 d={path}
                                 stroke={
-                                  color
+                                  isPathEdge ? "#fb7185" : color
                                 }
                                 strokeWidth={
-                                  isSelected
-                                    ? 3
-                                    : 1.4
+                                  isPathEdge
+                                    ? 3.5
+                                    : isSelected
+                                      ? 3
+                                      : 1.4
                                 }
                                 fill="none"
                                 opacity={
-                                  isSelected
-                                    ? 1
-                                    : 0.72
+                                  isDimmedEdge
+                                    ? 0.12
+                                    : isPathEdge
+                                      ? 1
+                                      : isSelected
+                                        ? 1
+                                        : 0.72
                                 }
-                                markerEnd={`url(#arrow-${type})`}
+                                markerEnd={isPathEdge ? "url(#arrow-EXPOSES)" : `url(#arrow-${type})`}
                               />
 
                             </g>
@@ -2131,6 +1935,20 @@ function SecurityGraph() {
                             nodeId
                           );
 
+                        const isPathNode =
+                          activeTab === "attack-paths" &&
+                          attackPathNodeIds.has(nodeId);
+
+                        const isDimmedNode =
+                          activeTab === "attack-paths" &&
+                          attackPathNodeIds.size > 0 &&
+                          !isPathNode;
+
+                        const pathStepIndex =
+                          isPathNode && selectedAttackPath?.nodes
+                            ? selectedAttackPath.nodes.indexOf(nodeId) + 1
+                            : null;
+
                         return (
                           <button
                             type="button"
@@ -2147,6 +1965,10 @@ function SecurityGraph() {
                               )
                                 ? "finding-node"
                                 : ""
+                            } ${
+                              isPathNode ? "attack-path-step" : ""
+                            } ${
+                              isDimmedNode ? "attack-path-dimmed" : ""
                             }`}
                             style={{
                               left: position.x,
@@ -2162,6 +1984,11 @@ function SecurityGraph() {
                               handleNodeClick(node);
                             }}
                           >
+                            {pathStepIndex && (
+                              <span className="attack-step-badge">
+                                #{pathStepIndex}
+                              </span>
+                            )}
 
                             <div className="graph-node-icon">
                               <Icon
@@ -2406,7 +2233,16 @@ function SecurityGraph() {
           </aside>
 
         </section>
-      )}
+
+        {!loading && activeTab === "attack-paths" && (
+          <AttackPathsPanel
+            attackPaths={attackPaths}
+            analysis={analysis}
+            engineVersion={engineVersion}
+          />
+        )}
+      </>
+    )}
 
 
       {/* ======================================================
@@ -2680,43 +2516,47 @@ function NodeDetails({
 
         <DetailRow
           label="Resource ID"
-          value={
-            getNodeId(node)
-          }
+          value={getNodeId(node)}
           mono
+          canCopy
         />
 
         <DetailRow
           label="Service"
-          value={
-            getNodeService(
-              node
-            ) || "AWS"
-          }
+          value={getNodeService(node) || "AWS"}
+        />
+
+        <DetailRow
+          label="Account"
+          value={text(
+            node?.account_id ||
+              node?.accountId ||
+              node?.aws_account_id ||
+              node?.awsAccountId ||
+              "—"
+          )}
+          mono
+          canCopy
         />
 
         <DetailRow
           label="Region"
-          value={
-            text(
-              node?.region ||
-                node?.metadata
-                  ?.region ||
-                "—"
-            )
-          }
+          value={text(
+            node?.region ||
+              node?.metadata?.region ||
+              "—"
+          )}
         />
 
         <DetailRow
           label="ARN"
-          value={
-            text(
-              node?.resource_arn ||
-                node?.arn ||
-                "—"
-            )
-          }
+          value={text(
+            node?.resource_arn ||
+              node?.arn ||
+              "—"
+          )}
           mono
+          canCopy
         />
 
       </div>
@@ -2756,6 +2596,54 @@ function NodeDetails({
 
         </div>
 
+        {edges.length > 0 && (
+          <div className="details-rel-list">
+            {edges.slice(0, 6).map((edge, idx) => {
+              const relType = getEdgeType(edge);
+              const isVerified = isVerifiedEdge(edge);
+              const isOutgoing = getEdgeSource(edge) === nodeId;
+              const otherId = isOutgoing ? getEdgeTarget(edge) : getEdgeSource(edge);
+              const otherNode = nodes.find((n) => getNodeId(n) === otherId);
+              const otherName = otherNode ? getNodeName(otherNode) : otherId;
+              const evidence = getEvidence(edge);
+
+              return (
+                <div
+                  key={edge?.id || edge?.edge_id || `${otherId}-${idx}`}
+                  className={`rel-item-card ${isVerified ? "verified" : ""}`}
+                  onClick={() => otherNode && onSelectNode(otherNode)}
+                  title={otherNode ? `Inspect ${otherName}` : ""}
+                >
+                  <div className="rel-item-top">
+                    <span
+                      className="rel-badge"
+                      style={{ color: getRelationshipColor(relType) }}
+                    >
+                      {isOutgoing ? "→" : "←"} {relType}
+                    </span>
+                    {isVerified && (
+                      <span className="rel-verified-tag">
+                        <CheckCircle2 size={11} /> Verified
+                      </span>
+                    )}
+                  </div>
+                  <strong className="rel-target-name">{compact(otherName, 26)}</strong>
+                  {(evidence.port || evidence.from_port || evidence.protocol || evidence.cidr || evidence.vpc_id) && (
+                    <div className="rel-evidence-meta">
+                      {evidence.protocol && <span>{evidence.protocol}</span>}
+                      {(evidence.port || evidence.from_port) && (
+                        <span>Port {evidence.port || evidence.from_port}{evidence.to_port && evidence.to_port !== (evidence.port || evidence.from_port) ? `-${evidence.to_port}` : ""}</span>
+                      )}
+                      {evidence.cidr && <span>{evidence.cidr}</span>}
+                      {evidence.vpc_id && <span>VPC: {compact(evidence.vpc_id, 14)}</span>}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
       </div>
 
 
@@ -2777,7 +2665,7 @@ function NodeDetails({
             fontWeight: 800,
             letterSpacing: "0.06em",
             textTransform: "uppercase",
-            color: "#64748b",
+            color: "var(--accent-primary)",
           }}>
             Correlated
           </span>
@@ -2786,20 +2674,21 @@ function NodeDetails({
         {correlationLoading ? (
           <div style={{
             padding: 14,
-            border: "1px solid #e2e8f0",
-            borderRadius: 12,
-            color: "#64748b",
+            border: "1px solid var(--border-subtle)",
+            borderRadius: "var(--radius-sm)",
+            color: "var(--text-secondary)",
             fontSize: 12,
+            background: "var(--bg-surface)",
           }}>
             Loading findings and remediation context…
           </div>
         ) : correlationError ? (
           <div style={{
             padding: 14,
-            border: "1px solid #fed7aa",
-            background: "#fff7ed",
-            borderRadius: 12,
-            color: "#9a3412",
+            border: "1px solid rgba(239, 68, 68, 0.4)",
+            background: "rgba(239, 68, 68, 0.08)",
+            borderRadius: "var(--radius-sm)",
+            color: "#fca5a5",
             fontSize: 12,
             lineHeight: 1.5,
           }}>
@@ -2807,38 +2696,29 @@ function NodeDetails({
           </div>
         ) : correlation ? (
           <>
-            <div style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-              gap: 8,
-              marginBottom: 12,
-            }}>
-              <div style={{ padding: 12, border: "1px solid #e2e8f0", borderRadius: 12 }}>
-                <strong style={{ display: "block", fontSize: 18 }}>
-                  {number(correlation?.findings?.total)}
-                </strong>
-                <span style={{ fontSize: 10, color: "#64748b" }}>Findings</span>
+            <div className="drawer-stats-grid">
+              <div className="drawer-stat-card">
+                <strong>{number(correlation?.findings?.total)}</strong>
+                <span>Findings</span>
               </div>
 
-              <div style={{ padding: 12, border: "1px solid #e2e8f0", borderRadius: 12 }}>
-                <strong style={{ display: "block", fontSize: 18 }}>
+              <div className="drawer-stat-card">
+                <strong style={{ color: number(correlation?.findings?.active) > 0 ? "#fb7185" : "inherit" }}>
                   {number(correlation?.findings?.active)}
                 </strong>
-                <span style={{ fontSize: 10, color: "#64748b" }}>Active risk</span>
+                <span>Active risk</span>
               </div>
 
-              <div style={{ padding: 12, border: "1px solid #e2e8f0", borderRadius: 12 }}>
-                <strong style={{ display: "block", fontSize: 18 }}>
-                  {number(correlation?.graph?.verified_related_edge_count)}
-                </strong>
-                <span style={{ fontSize: 10, color: "#64748b" }}>Verified edges</span>
+              <div className="drawer-stat-card">
+                <strong>{number(correlation?.graph?.verified_related_edge_count)}</strong>
+                <span>Verified edges</span>
               </div>
 
-              <div style={{ padding: 12, border: "1px solid #e2e8f0", borderRadius: 12 }}>
-                <strong style={{ display: "block", fontSize: 14, marginTop: 2 }}>
+              <div className="drawer-stat-card">
+                <strong style={{ fontSize: 13, marginTop: 2, color: correlation?.findings?.highest_severity === "CRITICAL" ? "#ef4444" : correlation?.findings?.highest_severity === "HIGH" ? "#f97316" : "inherit" }}>
                   {text(correlation?.findings?.highest_severity, "NONE")}
                 </strong>
-                <span style={{ fontSize: 10, color: "#64748b" }}>Highest severity</span>
+                <span>Highest severity</span>
               </div>
             </div>
 
@@ -2849,39 +2729,36 @@ function NodeDetails({
               marginBottom: 12,
             }}>
               {correlation?.findings?.risk_flags?.internet_exposed && (
-                <span style={{ padding: "5px 8px", borderRadius: 999, background: "#fff7ed", color: "#c2410c", fontSize: 10, fontWeight: 800 }}>
+                <span style={{ padding: "4px 8px", borderRadius: 4, background: "rgba(249, 115, 22, 0.15)", color: "#fb923c", fontSize: 10, fontWeight: 800 }}>
                   INTERNET EXPOSED
                 </span>
               )}
               {correlation?.findings?.risk_flags?.privilege_escalation && (
-                <span style={{ padding: "5px 8px", borderRadius: 999, background: "#fef2f2", color: "#dc2626", fontSize: 10, fontWeight: 800 }}>
+                <span style={{ padding: "4px 8px", borderRadius: 4, background: "rgba(239, 68, 68, 0.15)", color: "#f87171", fontSize: 10, fontWeight: 800 }}>
                   PRIVILEGE RISK
                 </span>
               )}
               {correlation?.findings?.risk_flags?.lateral_movement && (
-                <span style={{ padding: "5px 8px", borderRadius: 999, background: "rgba(245, 158, 11, 0.12)", color: "#fbbf24", fontSize: 10, fontWeight: 800 }}>
+                <span style={{ padding: "4px 8px", borderRadius: 4, background: "rgba(245, 158, 11, 0.15)", color: "#fbbf24", fontSize: 10, fontWeight: 800 }}>
                   LATERAL MOVEMENT
                 </span>
               )}
             </div>
 
-            {getArray(correlation?.findings?.items).slice(0, 3).map((finding) => (
-              <div key={text(finding?.finding_id || finding?.database_id)} style={{
-                border: "1px solid #e2e8f0",
-                borderRadius: 12,
-                padding: 11,
-                marginBottom: 8,
-                background: "#ffffff",
-              }}>
+            {getArray(correlation?.findings?.items).slice(0, 4).map((finding) => (
+              <div
+                key={text(finding?.finding_id || finding?.database_id)}
+                className="drawer-finding-card"
+              >
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                  <strong style={{ fontSize: 12, lineHeight: 1.35 }}>
-                    {compact(finding?.issue || finding?.description || "Security finding")}
+                  <strong style={{ fontSize: 12, lineHeight: 1.35, color: "var(--text-bright)" }}>
+                    {compact(finding?.issue || finding?.description || "Security finding", 28)}
                   </strong>
                   <span className={`node-severity ${getSeverityClass(finding?.severity)}`}>
                     {text(finding?.severity, "LOW")}
                   </span>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 7, fontSize: 10, color: "#64748b" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 7, fontSize: 10, color: "var(--text-muted)" }}>
                   <span>{text(finding?.finding_id, "Finding")}</span>
                   <span>{text(finding?.status, "UNKNOWN")}</span>
                 </div>
@@ -2889,32 +2766,60 @@ function NodeDetails({
             ))}
 
             {getArray(correlation?.findings?.items).length === 0 && (
-              <div style={{ padding: 12, borderRadius: 12, background: "#f8fafc", color: "#64748b", fontSize: 11 }}>
+              <div style={{ padding: 12, borderRadius: "var(--radius-sm)", background: "var(--bg-surface)", color: "var(--text-muted)", fontSize: 11, border: "1px solid var(--border-subtle)" }}>
                 No findings are currently correlated with this resource.
               </div>
             )}
 
             {getArray(correlation?.remediations?.items).length > 0 && (
-              <div style={{ marginTop: 10, padding: 11, borderRadius: 12, background: "#f0fdf4", border: "1px solid #bbf7d0", fontSize: 11, color: "#166534" }}>
-                {number(correlation?.remediations?.active_proposals)} active remediation proposal(s).
+              <div style={{ marginTop: 10, padding: 11, borderRadius: "var(--radius-sm)", background: "rgba(86, 230, 181, 0.08)", border: "1px solid rgba(86, 230, 181, 0.25)", fontSize: 11, color: "var(--accent-bright)" }}>
+                {number(correlation?.remediations?.active_proposals)} active remediation proposal(s) available.
               </div>
             )}
 
-            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-              <button type="button" onClick={onOpenFindings} style={{ flex: 1, border: "1px solid #cbd5e1", background: "#fff", borderRadius: 10, padding: "9px 10px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}>
+            <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+              <button
+                type="button"
+                onClick={onOpenFindings}
+                style={{
+                  flex: 1,
+                  border: "1px solid var(--border-default)",
+                  background: "var(--bg-surface)",
+                  color: "var(--text-bright)",
+                  borderRadius: "var(--radius-sm)",
+                  padding: "9px 10px",
+                  fontSize: 11,
+                  fontWeight: 800,
+                  cursor: "pointer",
+                }}
+              >
                 <ExternalLink size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
                 View Findings
               </button>
               {correlation?.correlation?.remediation_available && (
-                <button type="button" onClick={onOpenRemediation} style={{ flex: 1, border: "none", background: "#172554", color: "#fff", borderRadius: 10, padding: "9px 10px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}>
+                <button
+                  type="button"
+                  onClick={onOpenRemediation}
+                  style={{
+                    flex: 1,
+                    border: "1px solid rgba(251, 113, 133, 0.4)",
+                    background: "rgba(251, 113, 133, 0.15)",
+                    color: "#fca5a5",
+                    borderRadius: "var(--radius-sm)",
+                    padding: "9px 10px",
+                    fontSize: 11,
+                    fontWeight: 800,
+                    cursor: "pointer",
+                  }}
+                >
                   <ShieldAlert size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
-                  Open Remediation
+                  Remediation
                 </button>
               )}
             </div>
           </>
         ) : (
-          <div style={{ padding: 12, borderRadius: 12, background: "#f8fafc", color: "#64748b", fontSize: 11 }}>
+          <div style={{ padding: 12, borderRadius: "var(--radius-sm)", background: "var(--bg-surface)", color: "var(--text-muted)", fontSize: 11, border: "1px solid var(--border-subtle)" }}>
             Select a graph resource to load its security context.
           </div>
         )}
@@ -3253,28 +3158,42 @@ function DetailRow({
   label,
   value,
   mono = false,
+  canCopy = false,
 }) {
+  const [copied, setCopied] = useState(false);
+  const valText = text(value, "—");
+  const hasValue = valText && valText !== "—";
+
+  const handleCopy = (e) => {
+    e.stopPropagation();
+    if (!hasValue) return;
+    navigator.clipboard?.writeText(valText);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
   return (
     <div className="detail-row">
-
-      <span>
-        {label}
-      </span>
-
-      <strong
-        className={
-          mono
-            ? "mono"
-            : ""
-        }
-        title={text(value)}
-      >
-        {text(
-          value,
-          "—"
+      <span>{label}</span>
+      <div className="detail-row-val-wrap">
+        <strong className={mono ? "mono" : ""} title={valText}>
+          {valText}
+        </strong>
+        {canCopy && hasValue && (
+          <button
+            type="button"
+            className="detail-copy-btn"
+            title={copied ? "Copied!" : `Copy ${label}`}
+            onClick={handleCopy}
+          >
+            {copied ? (
+              <CheckCircle2 size={12} color="#56e6b5" />
+            ) : (
+              <Copy size={12} />
+            )}
+          </button>
         )}
-      </strong>
-
+      </div>
     </div>
   );
 }
