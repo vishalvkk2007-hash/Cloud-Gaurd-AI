@@ -4,73 +4,71 @@
 
 /* ── Dark theme tokens (default) ── */
 .dark-theme {
-  --hdr-bg: rgba(7, 18, 24, 0.96);
-  --hdr-border: rgba(61, 103, 120, 0.48);
-  --hdr-text: #f2fbfc;
-  --hdr-text-sub: #89a8b2;
-  --hdr-text-muted: #5a7a88;
-  --hdr-btn-bg: rgba(13, 29, 37, 0.96);
-  --hdr-btn-border: rgba(61, 103, 120, 0.58);
-  --hdr-btn-color: #c7e2e7;
-  --hdr-btn-hover-bg: rgba(29, 139, 157, 0.16);
-  --hdr-btn-hover-border: rgba(73, 211, 218, 0.68);
-  --hdr-btn-hover-color: #f2fbfc;
-  --hdr-search-bg: rgba(5, 15, 28, 0.9);
-  --hdr-search-border: rgba(61, 103, 120, 0.48);
-  --hdr-search-focus-border: rgba(0, 207, 255, 0.5);
-  --hdr-search-text: #e0f0f8;
-  --hdr-search-placeholder: #567585;
-  --hdr-icon-color: #72def7;
+  --hdr-bg: rgba(18, 21, 26, 0.98);
+  --hdr-border: #232833;
+  --hdr-text: #f3f4f6;
+  --hdr-text-sub: #9ca3af;
+  --hdr-text-muted: #6b7280;
+  --hdr-btn-bg: #181c24;
+  --hdr-btn-border: #2d3342;
+  --hdr-btn-color: #d1d5db;
+  --hdr-btn-hover-bg: #222732;
+  --hdr-btn-hover-border: #10b981;
+  --hdr-btn-hover-color: #ffffff;
+  --hdr-search-bg: #171b22;
+  --hdr-search-border: #2d3342;
+  --hdr-search-focus-border: #10b981;
+  --hdr-search-text: #f3f4f6;
+  --hdr-search-placeholder: #6b7280;
+  --hdr-icon-color: #10b981;
   --hdr-status-bg: rgba(16, 185, 129, 0.08);
-  --hdr-status-border: rgba(16, 185, 129, 0.2);
-  --hdr-status-color: #56e6b5;
-  --hdr-brand-icon-bg: linear-gradient(145deg, rgba(35, 170, 224, 0.18), rgba(41, 106, 190, 0.14));
-  --hdr-brand-icon-border: rgba(83, 207, 238, 0.4);
-  --hdr-brand-icon-color: #72def7;
-  --notif-bg: rgba(9, 20, 28, 0.98);
-  --notif-border: rgba(50, 85, 105, 0.6);
-  --notif-item-bg: rgba(12, 24, 33, 0.85);
+  --hdr-status-border: rgba(16, 185, 129, 0.25);
+  --hdr-status-color: #10b981;
+  --hdr-brand-icon-bg: rgba(16, 185, 129, 0.12);
+  --hdr-brand-icon-border: rgba(16, 185, 129, 0.25);
+  --hdr-brand-icon-color: #10b981;
+  --notif-bg: #151820;
+  --notif-border: #2d3342;
+  --notif-item-bg: #181c24;
 }
 
 /* ── Light theme tokens ── */
 .light-theme {
-  --hdr-bg: rgba(240, 248, 255, 0.97);
-  --hdr-border: rgba(180, 210, 230, 0.7);
-  --hdr-text: #0a1929;
-  --hdr-text-sub: #3a5a78;
-  --hdr-text-muted: #5a7a98;
-  --hdr-btn-bg: rgba(255, 255, 255, 0.9);
-  --hdr-btn-border: rgba(150, 200, 230, 0.6);
-  --hdr-btn-color: #2a4a68;
-  --hdr-btn-hover-bg: rgba(0, 150, 200, 0.1);
-  --hdr-btn-hover-border: rgba(0, 150, 200, 0.5);
-  --hdr-btn-hover-color: #0a1929;
-  --hdr-search-bg: rgba(255, 255, 255, 0.95);
-  --hdr-search-border: rgba(150, 200, 230, 0.6);
-  --hdr-search-focus-border: rgba(0, 150, 200, 0.6);
-  --hdr-search-text: #0a1929;
-  --hdr-search-placeholder: #7a9ab8;
-  --hdr-icon-color: #0096c8;
-  --hdr-status-bg: rgba(0, 160, 120, 0.08);
-  --hdr-status-border: rgba(0, 160, 120, 0.25);
-  --hdr-status-color: #009966;
-  --hdr-brand-icon-bg: linear-gradient(145deg, rgba(0, 150, 200, 0.14), rgba(0, 100, 180, 0.1));
-  --hdr-brand-icon-border: rgba(0, 180, 220, 0.4);
-  --hdr-brand-icon-color: #0096c8;
-  --notif-bg: rgba(248, 252, 255, 0.99);
-  --notif-border: rgba(160, 200, 230, 0.6);
-  --notif-item-bg: rgba(240, 248, 255, 0.9);
+  --hdr-bg: rgba(255, 255, 255, 0.98);
+  --hdr-border: #e2e8f0;
+  --hdr-text: #0f172a;
+  --hdr-text-sub: #475569;
+  --hdr-text-muted: #64748b;
+  --hdr-btn-bg: #f8fafc;
+  --hdr-btn-border: #cbd5e1;
+  --hdr-btn-color: #334155;
+  --hdr-btn-hover-bg: #f1f5f9;
+  --hdr-btn-hover-border: #10b981;
+  --hdr-btn-hover-color: #0f172a;
+  --hdr-search-bg: #f8fafc;
+  --hdr-search-border: #cbd5e1;
+  --hdr-search-focus-border: #10b981;
+  --hdr-search-text: #0f172a;
+  --hdr-search-placeholder: #94a3b8;
+  --hdr-icon-color: #059669;
+  --hdr-status-bg: rgba(16, 185, 129, 0.08);
+  --hdr-status-border: rgba(16, 185, 129, 0.25);
+  --hdr-status-color: #059669;
+  --hdr-brand-icon-bg: rgba(16, 185, 129, 0.1);
+  --hdr-brand-icon-border: rgba(16, 185, 129, 0.25);
+  --hdr-brand-icon-color: #059669;
+  --notif-bg: #ffffff;
+  --notif-border: #e2e8f0;
+  --notif-item-bg: #f8fafc;
 }
 
 /* ── Light theme global content ── */
 .light-theme .main-section {
-  background:
-    radial-gradient(circle at top left, rgba(0, 150, 220, 0.06), transparent 30%),
-    linear-gradient(180deg, #e8f4fb 0%, #ddeef8 100%);
+  background: #f1f5f9;
 }
 
 .light-theme .page-content {
-  color: #0a1929;
+  color: #0f172a;
 }
 
 /* ─────────────────────────────────────────

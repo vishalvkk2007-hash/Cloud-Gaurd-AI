@@ -8,3 +8,11 @@ os.environ["APP_ENV"] = "test"
 os.environ["DATABASE_NAME"] = os.environ.get(
     "CLOUDGUARD_TEST_DATABASE", "cloudguardai_test"
 )
+
+# Pre-import app.database.connection with the test-database pymongo client so that
+# test files with offline import guards do not poison sys.modules["app.database.connection"]
+# with MagicMock for subsequent integration suites.
+try:
+    import app.database.connection
+except Exception:
+    pass

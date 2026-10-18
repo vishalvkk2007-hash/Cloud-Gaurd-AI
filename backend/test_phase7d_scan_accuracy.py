@@ -468,6 +468,100 @@ class TestPhase7DScanAccuracy(unittest.TestCase):
         self.assertEqual(data["latest_scan"]["coverage"], "COMPLETE")
         self.assertEqual(data["latest_scan"]["risk_score"], 25.0)
 
+    @patch("app.api.cloud.save_scan")
+    @patch("app.api.cloud._record_scan_audit")
+    @patch("app.api.cloud.reserve_quota")
+    @patch("app.api.cloud.get_aws_clients")
+    @patch("app.api.cloud.assume_aws_role")
+    @patch("app.api.cloud.get_account")
+    def test_scoped_scan_services_bypasses_iam_and_mutation_apis(
+        self,
+        mock_get_account,
+        mock_assume_role,
+        mock_get_clients,
+        mock_reserve_quota,
+        mock_record_audit,
+        mock_save_scan,
+    ):
+        """
+        When 'services' is specified (e.g. 'ec2,s3,rds,cloudtrail,vpc'),
+        IAM, Lambda, and KMS APIs are strictly NOT invoked.
+        """
+        mock_get_account.return_value = {
+            "_id": self.account_id,
+            "aws_account_id": self.aws_account_num,
+            "role_arn": f"arn:aws:iam::{self.aws_account_num}:role/ScannerRole",
+            "external_id": "cg_test_ext_id_123",
+            "region": "ap-south-1",
+            "status": "connected",
+            "organization_id": self.org_id,
+        }
+
+        mock_session = MagicMock()
+        mock_assume_role.return_value = mock_session
+
+        mock_sts = MagicMock()
+        mock_sts.get_caller_identity.return_value = {"Account": self.aws_account_num, "Arn": "arn:aws:sts::..."}
+        mock_ec2 = MagicMock()
+        mock_ec2.describe_instances.return_value = {"Reservations": []}
+        mock_ec2.describe_security_groups.return_value = {"SecurityGroups": []}
+        mock_ec2.describe_vpcs.return_value = {"Vpcs": []}
+        mock_ec2.describe_subnets.return_value = {"Subnets": []}
+        mock_ec2.describe_internet_gateways.return_value = {"InternetGateways": []}
+        mock_s3 = MagicMock()
+        mock_s3.list_buckets.return_value = {"Buckets": []}
+        mock_iam = MagicMock()
+        mock_cloudtrail = MagicMock()
+        mock_cloudtrail.describe_trails.return_value = {"trailList": []}
+        mock_rds = MagicMock()
+        mock_rds.describe_db_instances.return_value = {"DBInstances": []}
+        mock_lambda = MagicMock()
+        mock_kms = MagicMock()
+
+        mock_get_clients.return_value = {
+            "sts": mock_sts,
+            "ec2": mock_ec2,
+            "s3": mock_s3,
+            "iam": mock_iam,
+            "cloudtrail": mock_cloudtrail,
+            "rds": mock_rds,
+            "lambda": mock_lambda,
+            "kms": mock_kms,
+        }
+
+        mock_save_scan.return_value = "scan-scoped-123"
+
+        resp = self.client.get(
+            f"/aws/scan/{self.account_id}?region=ap-south-1&services=ec2,s3,rds,cloudtrail,vpc"
+        )
+        self.assertEqual(resp.status_code, 200)
+
+        # Confirm IAM APIs were NEVER called
+        mock_iam.list_users.assert_not_called()
+        mock_iam.get_account_summary.assert_not_called()
+        mock_iam.get_account_password_policy.assert_not_called()
+        mock_iam.get_instance_profile.assert_not_called()
+        mock_iam.list_attached_role_policies.assert_not_called()
+        mock_iam.list_attached_user_policies.assert_not_called()
+
+        # Confirm Lambda and KMS APIs were NEVER called
+        mock_lambda.list_functions.assert_not_called()
+        mock_kms.list_keys.assert_not_called()
+
+        # Confirm ExternalId was passed to assume_aws_role
+        mock_assume_role.assert_called_once_with(
+            f"arn:aws:iam::{self.aws_account_num}:role/ScannerRole",
+            "ap-south-1",
+            external_id="cg_test_ext_id_123",
+        )
+
+        # Confirm saved scan contains services_scanned
+        saved_scan = mock_save_scan.call_args[0][0]
+        self.assertEqual(
+            saved_scan["services_scanned"],
+            ["cloudtrail", "ec2", "rds", "s3", "vpc"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

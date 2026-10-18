@@ -108,6 +108,7 @@ def dashboard(
             "scan_time": 1,
             "status": 1,
             "coverage": 1,
+            "service_coverage": 1,
             "failed_regions": 1,
             "regional_failures": 1,
             "regions_searched": 1,
@@ -208,10 +209,10 @@ def dashboard(
         account = scan.get("account")
         account_name = scan.get("account_name")
 
-        if account_id:
+        if aws_account_id and str(aws_account_id).strip():
+            account_key = f"aws:{str(aws_account_id).strip()}"
+        elif account_id:
             account_key = f"internal:{account_id}"
-        elif aws_account_id:
-            account_key = f"aws:{aws_account_id}"
         elif account:
             account_key = f"name:{account}"
         elif account_name:
@@ -313,6 +314,7 @@ def dashboard(
             ),
             "status": str(first_scan.get("status", "completed")),
             "coverage": str(first_scan.get("coverage", "COMPLETE")),
+            "service_coverage": first_scan.get("service_coverage"),
             "failed_regions": first_scan.get("failed_regions", []),
             "regional_failures": first_scan.get("regional_failures", {}),
             "regions_searched": first_scan.get("regions_searched", []),

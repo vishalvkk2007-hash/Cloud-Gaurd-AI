@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 
 import "./EnterpriseHeader.css";
 import api from "../services/api";
-import NotificationBell from "./NotificationBell";
 
 function EnterpriseHeader({ onRefresh, awsConnected, lastScan }) {
   const navigate = useNavigate();
@@ -423,9 +422,6 @@ function EnterpriseHeader({ onRefresh, awsConnected, lastScan }) {
             >
               Generate Report
             </button>
-
-            <NotificationBell />
-
           </div>
         </div>
       </div>

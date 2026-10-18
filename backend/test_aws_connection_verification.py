@@ -554,6 +554,48 @@ class TestAWSConnectionVerification(unittest.TestCase):
         self.assertEqual(res.json()["status"], "success")
         mock_scan_aws.assert_called_once()
 
+    def test_connect_account_status_spoofing_prevented(self):
+        """
+        Supplying status='connected' in POST /aws/connect is overridden to
+        'pending_verification' to enforce server-side STS verification.
+        """
+        self.current_user = {
+            "_id": self.user_owner_id,
+            "organization": self.org_alpha,
+            "email": "owner@alpha.com",
+        }
+        payload = {
+            "account_name": "Spoof Attempt Account",
+            "aws_account_id": "999888777666",
+            "role_arn": "arn:aws:iam::999888777666:role/ScannerRole",
+            "region": "us-east-1",
+            "status": "connected",
+        }
+        res = self.client.post("/aws/connect", json=payload)
+        self.assertEqual(res.status_code, 200)
+        acc = res.json()["account"]
+        self.assertEqual(acc["status"], "pending_verification")
+        self.assertIsNone(acc.get("verified_at"))
+
+    def test_connect_account_missing_required_fields_rejected(self):
+        """Missing account_name, aws_account_id, or role_arn returns 400 Bad Request."""
+        self.current_user = {
+            "_id": self.user_owner_id,
+            "organization": self.org_alpha,
+            "email": "owner@alpha.com",
+        }
+        # Missing role_arn
+        res = self.client.post(
+            "/aws/connect",
+            json={
+                "account_name": "Incomplete Account",
+                "aws_account_id": "999888777666",
+            },
+        )
+        self.assertEqual(res.status_code, 400)
+        detail = self._get_error_detail(res)
+        self.assertIn("role_arn is required", detail)
+
 
 if __name__ == "__main__":
     unittest.main()

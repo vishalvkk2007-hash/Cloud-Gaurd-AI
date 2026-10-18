@@ -22,6 +22,7 @@ from app.models.audit_log import (
     RESULT_SUCCESS,
 )
 from app.models.aws_account import get_account
+from app.models import remediation_settings
 from app.services.audit_log_service import record_event
 from app.services.aws_connection import (
     assume_aws_role,
@@ -101,6 +102,15 @@ def execute_ec2_instance_action(
     clean_instance_id = _safe_string(instance_id)
     clean_account_id = _safe_string(account_id)
     clean_role = _safe_string(role).lower() or "viewer"
+
+    # 0. Account ID validation
+    if not clean_account_id:
+        raise EC2ControlExecutionError(
+            status_code=400,
+            code="INVALID_ACCOUNT_ID",
+            category="PARAMETER_VALIDATION",
+            message="account_id is required.",
+        )
 
     # 1. Action validation
     if not clean_action or clean_action not in ALLOWED_ACTIONS:
@@ -194,8 +204,7 @@ def execute_ec2_instance_action(
         )
 
     # 6b. Verify organization remediation setting for EC2
-    from app.models.remediation_settings import is_remediation_enabled
-    if not is_remediation_enabled(organization_id, clean_account_id, "ec2"):
+    if not remediation_settings.is_remediation_enabled(organization_id, clean_account_id, "ec2"):
         record_event(
             user_id=user_id,
             organization_id=organization_id,
@@ -252,11 +261,21 @@ def execute_ec2_instance_action(
         session = assume_aws_role(role_arn, **assume_kwargs)
     except Exception as err:
         logger.warning("EC2 control assume_role failed: %s", err)
+        err_msg = "Failed to assume AWS role for the connected account. Verify IAM trust relationship."
+        err_code = "ROLE_ASSUMPTION_FAILED"
+        if isinstance(err, ClientError):
+            c_code = err.response.get("Error", {}).get("Code", "")
+            if c_code == "ExpiredToken":
+                err_msg = "AWS session credentials expired. Please refresh your AWS connection."
+                err_code = "EXPIRED_TOKEN"
+            elif c_code in ("AccessDenied", "UnauthorizedOperation"):
+                err_msg = "AWS AccessDenied: Unable to assume role. Verify the trust policy and permissions of the IAM role."
+                err_code = "AWS_ACCESS_DENIED"
         raise EC2ControlExecutionError(
             status_code=403,
-            code="ROLE_ASSUMPTION_FAILED",
+            code=err_code,
             category="AWS_AUTHENTICATION",
-            message="Failed to assume AWS role for the connected account. Verify IAM trust relationship.",
+            message=err_msg,
         )
 
     try:
@@ -475,6 +494,14 @@ def execute_ec2_instance_action(
                 code="AWS_ACCESS_DENIED",
                 category="AWS_PERMISSION",
                 message=f"AWS AccessDenied: The IAM role lacks ec2:{clean_action.capitalize()}Instances permission in {target_region}.",
+                audit_recorded=True,
+            )
+        elif code in ("AuthFailure", "OptInRequired"):
+            raise EC2ControlExecutionError(
+                status_code=403,
+                code="AWS_AUTH_FAILURE",
+                category="AWS_AUTHENTICATION",
+                message=f"AWS authentication failed or region '{target_region}' is not enabled for this account.",
                 audit_recorded=True,
             )
         elif code == "UnsupportedOperation":

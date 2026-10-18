@@ -145,44 +145,55 @@
   }
 }
 
-/* Dashboard palette alignment */
+/* Dashboard palette alignment — Charcoal & Emerald */
 .enterprise-header {
-  background: linear-gradient(145deg, rgba(15, 31, 40, 0.98), rgba(8, 20, 28, 0.98)) !important;
-  border-color: rgba(61, 103, 120, 0.62) !important;
-  box-shadow: 0 18px 40px rgba(0, 7, 13, 0.28), inset 0 1px rgba(174, 231, 239, 0.04) !important;
+  background: var(--bg-card, #151820) !important;
+  border-color: var(--border-default, #2d3342) !important;
+  border-radius: var(--radius-lg, 12px) !important;
+  box-shadow: var(--shadow-sm, 0 4px 12px rgba(0, 0, 0, 0.25)) !important;
 }
 
-.header-title h1 { color: #f2fbfc !important; }
-.header-title p { color: #91aeb8 !important; }
+.header-title h1 { color: var(--text-bright, #ffffff) !important; }
+.header-title p { color: var(--text-muted, #6b7280) !important; }
 .status-row .status-badge {
-  background: rgba(26, 177, 184, 0.08) !important;
-  border-color: rgba(55, 190, 198, 0.3) !important;
-  color: #c2e8e6 !important;
+  background: rgba(16, 185, 129, 0.08) !important;
+  border-color: rgba(16, 185, 129, 0.25) !important;
+  color: var(--text-primary, #f3f4f6) !important;
 }
 
 .status-row .status-badge.is-disconnected,
 .status-row .status-badge.is-unavailable {
-  background: rgba(132, 43, 42, 0.16) !important;
-  border-color: rgba(239, 105, 91, 0.34) !important;
-  color: #f4b7a8 !important;
+  background: rgba(239, 68, 68, 0.12) !important;
+  border-color: rgba(239, 68, 68, 0.25) !important;
+  color: #fca5a5 !important;
 }
-.scan-info { color: #48d7c0 !important; }
+.scan-info { color: var(--accent-primary, #10b981) !important; font-weight: 600 !important; }
 .secondary-btn,
 .refresh-btn2 {
-  background: rgba(9, 24, 32, 0.82) !important;
-  border-color: rgba(61, 103, 120, 0.62) !important;
-  color: #d6edf0 !important;
+  background: var(--bg-surface, #171b22) !important;
+  border-color: var(--border-default, #2d3342) !important;
+  color: var(--text-primary, #f3f4f6) !important;
+  border-radius: var(--radius-md, 8px) !important;
 }
 .secondary-btn:hover,
-.refresh-btn2:hover { border-color: rgba(73, 211, 218, 0.72) !important; }
+.refresh-btn2:hover {
+  background: var(--bg-elevated, #1e232d) !important;
+  border-color: var(--border-hover, #3f475a) !important;
+}
 .primary-btn {
-  background: linear-gradient(135deg, #38bdf8, #1677b7) !important;
-  color: #03131c !important;
-  box-shadow: 0 10px 24px rgba(34, 174, 225, 0.24) !important;
+  background: var(--accent-primary, #10b981) !important;
+  color: #0c0e12 !important;
+  border-radius: var(--radius-md, 8px) !important;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.25) !important;
+  font-weight: 700 !important;
+}
+.primary-btn:hover {
+  background: var(--accent-dark, #059669) !important;
+  box-shadow: 0 6px 18px rgba(16, 185, 129, 0.35) !important;
 }
 
 .progress-bar.is-indeterminate .progress-fill.progress-pulse {
-  background: linear-gradient(90deg, #10b981 0%, #38bdf8 50%, #10b981 100%) !important;
+  background: linear-gradient(90deg, #10b981 0%, #34d399 50%, #10b981 100%) !important;
   background-size: 200% 100% !important;
   animation: scanProgressPulse 1.8s ease-in-out infinite !important;
 }

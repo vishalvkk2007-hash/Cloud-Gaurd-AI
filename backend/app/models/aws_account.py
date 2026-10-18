@@ -63,9 +63,15 @@ def create_aws_account(data):
     now = datetime.now(timezone.utc)
 
     organization_id = data.get("organization_id")
-
     if organization_id is not None:
         organization_id = str(organization_id).strip()
+
+    if not data.get("account_name") or not str(data["account_name"]).strip():
+        raise ValueError("account_name is required")
+    if not data.get("aws_account_id") or not str(data["aws_account_id"]).strip():
+        raise ValueError("aws_account_id is required")
+    if not data.get("role_arn") or not str(data["role_arn"]).strip():
+        raise ValueError("role_arn is required")
 
     # Tenant-safe ExternalId handling:
     supplied_external_id = data.get("external_id")

@@ -1,47 +1,76 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 
 :root {
-  --bg-deep: #06101f;
-  --bg-base: #09172a;
-  --bg-surface: #0c1b30;
-  --bg-elevated: #11233a;
-  --bg-card: #0d1c31;
-  --bg-glass: rgba(6, 16, 31, 0.92);
-  --bg-glass-hover: #14283e;
+  --bg-deep: #0B0F14;
+  --bg-base: #101720;
+  --bg-surface: #151D27;
+  --bg-card: #151D27;
+  --bg-elevated: #1B2633;
+  --bg-input: #111923;
+  --bg-glass: rgba(16, 23, 32, 0.95);
+  --bg-glass-hover: #1b2633;
 
-  --accent-primary: #56e6b5;
-  --accent-bright: #6af0c1;
-  --accent-dark: #27b98c;
-  --accent-amber: #f59e0b;
-  --accent-red: #ef4444;
+  --accent-primary: #10B981;
+  --accent-bright: #34D399;
+  --accent-dark: #059669;
+  --accent-amber: #FBBF24;
+  --accent-red: #F87171;
   --accent-orange: #f97316;
+  --accent-info: #0d9488;
+  --accent-info-light: #2dd4bf;
 
-  --text-primary: #e4edf0;
-  --text-secondary: #a8bac8;
-  --text-muted: #74899d;
-  --text-bright: #e4edf0;
+  --text-primary: #E7EDF4;
+  --text-secondary: #A4B1C0;
+  --text-muted: #8291A3;
+  --text-bright: #FFFFFF;
 
-  --border-subtle: #172b41;
-  --border-default: #20364e;
-  --border-hover: #3c816f;
-  --border-glow: rgba(86, 230, 181, 0.25);
+  --border-subtle: #1E2734;
+  --border-default: #2B3745;
+  --border-hover: #3B4B5E;
+  --border-glow: rgba(16, 185, 129, 0.2);
 
-  --shadow-sm: 0 8px 20px rgba(0, 0, 0, 0.22);
-  --shadow-md: 0 14px 32px rgba(0, 0, 0, 0.28);
-  --shadow-lg: 0 20px 42px rgba(0, 0, 0, 0.38);
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 16px 36px rgba(0, 0, 0, 0.55);
 
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
-  --radius-2xl: 24px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --duration: 0.2s;
-  --duration-slow: 0.35s;
+  --duration-slow: 0.3s;
 
-  --sidebar-width: 240px;
-  --header-height: 72px;
+  --sidebar-width: 250px;
+  --header-height: 64px;
+}
+
+.light-theme {
+  --bg-deep: #f1f5f9;
+  --bg-base: #e2e8f0;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-input: #ffffff;
+  --bg-glass: rgba(255, 255, 255, 0.95);
+  --bg-glass-hover: #f1f5f9;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --text-bright: #020617;
+
+  --border-subtle: #e2e8f0;
+  --border-default: #cbd5e1;
+  --border-hover: #94a3b8;
+  --border-glow: rgba(16, 185, 129, 0.15);
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
 }
 
 @keyframes fadeSlideUp {
@@ -133,21 +162,21 @@ img {
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #071326;
+  background: var(--bg-deep);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #29435a;
+  background: #2b323e;
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3b5a70;
+  background: #3c4554;
 }
 
 code,
@@ -158,17 +187,17 @@ input[type="url"] {
 }
 
 .glass-panel {
-  background: rgba(13, 28, 49, 0.84);
+  background: var(--bg-card);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-sm);
 }
 
 .section-title {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
   color: var(--text-bright);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
 .section-subtitle {
@@ -178,10 +207,10 @@ input[type="url"] {
 }
 
 .skeleton {
-  background: linear-gradient(90deg, #11233a 25%, rgba(255,255,255,0.04) 50%, #11233a 75%);
+  background: linear-gradient(90deg, #181c24 25%, rgba(255, 255, 255, 0.04) 50%, #181c24 75%);
   background-size: 200% 100%;
   animation: shimmer 1.8s ease-in-out infinite;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
 }
 
 @keyframes shimmer {

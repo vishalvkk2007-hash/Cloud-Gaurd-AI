@@ -31,7 +31,8 @@
   margin-top: 4px;
 }
 
-.history-refresh-btn {
+.history-refresh-btn,
+.history-refresh-button {
   padding: 10px 20px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
@@ -42,7 +43,8 @@
   transition: all var(--duration) ease;
 }
 
-.history-refresh-btn:hover {
+.history-refresh-btn:hover,
+.history-refresh-button:hover {
   background: var(--bg-glass-hover);
   border-color: var(--accent-primary);
   transform: translateY(-2px);

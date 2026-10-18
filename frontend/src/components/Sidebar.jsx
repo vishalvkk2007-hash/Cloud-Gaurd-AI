@@ -7,7 +7,6 @@ import {
   Cloud,
   ShieldCheck,
   FileText,
-  Bot,
   Settings,
   Activity,
   Search,
@@ -19,6 +18,9 @@ import {
   Database,
   HardDrive,
   Layers,
+  Wrench,
+  CheckCircle2,
+  Link2,
 } from "lucide-react";
 
 import "./Sidebar.css";
@@ -111,22 +113,27 @@ function Sidebar() {
 
   const menuSections = [
     {
-      title: "Operations",
+      title: "Overview & Analysis",
       items: [
         {
           name: "Dashboard",
           path: "/dashboard",
-          icon: <LayoutDashboard size={19} />,
+          icon: <LayoutDashboard size={18} />,
         },
         {
           name: "Findings",
           path: "/findings",
-          icon: <Search size={19} />,
+          icon: <Search size={18} />,
+        },
+        {
+          name: "Security Graph",
+          path: "/security-graph",
+          icon: <Network size={18} />,
         },
         {
           name: "Cloud Scans",
           path: "/history",
-          icon: <Cloud size={19} />,
+          icon: <Cloud size={18} />,
         },
       ],
     },
@@ -136,62 +143,77 @@ function Sidebar() {
         {
           name: "EC2 Instances",
           path: "/ec2-instances",
-          icon: <Server size={19} />,
+          icon: <Server size={18} />,
         },
         {
           name: "S3 Buckets",
           path: "/s3-resources",
-          icon: <Database size={19} />,
+          icon: <Database size={18} />,
         },
         {
           name: "RDS Databases",
           path: "/rds-resources",
-          icon: <HardDrive size={19} />,
+          icon: <HardDrive size={18} />,
         },
         {
           name: "VPC & Networks",
           path: "/network-resources",
-          icon: <Layers size={19} />,
+          icon: <Layers size={18} />,
         },
         {
           name: "IAM Management",
           path: "/iam-management",
-          icon: <Users size={19} />,
+          icon: <Users size={18} />,
         },
       ],
     },
     {
-      title: "Security & Posture",
+      title: "Posture & Governance",
       items: [
+        {
+          name: "Remediation",
+          path: "/remediation",
+          icon: <Wrench size={18} />,
+        },
+        {
+          name: "Compliance",
+          path: "/compliance",
+          icon: <CheckCircle2 size={18} />,
+        },
         {
           name: "Security Center",
           path: "/security-center",
-          icon: <ShieldCheck size={19} />,
-        },
-        {
-          name: "Security Graph",
-          path: "/security-graph",
-          icon: <Network size={19} />,
+          icon: <ShieldCheck size={18} />,
         },
         {
           name: "Reports",
           path: "/reports",
-          icon: <FileText size={19} />,
+          icon: <FileText size={18} />,
         },
       ],
     },
     {
-      title: "Organization",
+      title: "Management",
       items: [
+        {
+          name: "AWS Accounts",
+          path: "/connect-aws",
+          icon: <Link2 size={18} />,
+        },
         {
           name: "Team Members",
           path: "/team-members",
-          icon: <Users size={19} />,
+          icon: <Users size={18} />,
+        },
+        {
+          name: "Usage & Quota",
+          path: "/usage",
+          icon: <Activity size={18} />,
         },
         {
           name: "Settings",
           path: "/settings",
-          icon: <Settings size={19} />,
+          icon: <Settings size={18} />,
         },
       ],
     },
@@ -278,11 +300,13 @@ function Sidebar() {
           {/* BRAND */}
 
           <div className="logo" title="CloudGuardAI" aria-label="CloudGuardAI">
-
             <div className="logo-icon">
-              <ShieldCheck size={26} aria-hidden="true" />
+              <ShieldCheck size={22} aria-hidden="true" />
             </div>
-
+            <div className="logo-info">
+              <span className="logo-title">CloudGuardAI</span>
+              <span className="logo-badge">Enterprise</span>
+            </div>
           </div>
 
 

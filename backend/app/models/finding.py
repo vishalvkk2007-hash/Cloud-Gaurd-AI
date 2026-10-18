@@ -933,10 +933,20 @@ def upsert_finding(data, user_id, organization_id=None):
 
         incoming_scan_time = data.get("scan_time") or data.get("last_seen") or now
         existing_last_seen = existing.get("last_seen")
+
+        def _to_utc_naive(dt):
+            if not isinstance(dt, datetime):
+                return None
+            if dt.tzinfo is not None:
+                return dt.astimezone(timezone.utc).replace(tzinfo=None)
+            return dt
+
+        inc_naive = _to_utc_naive(incoming_scan_time)
+        ex_naive = _to_utc_naive(existing_last_seen)
         is_stale_scan = (
-            isinstance(existing_last_seen, datetime)
-            and isinstance(incoming_scan_time, datetime)
-            and incoming_scan_time < existing_last_seen
+            inc_naive is not None
+            and ex_naive is not None
+            and inc_naive < ex_naive
         )
 
         update_fields = {

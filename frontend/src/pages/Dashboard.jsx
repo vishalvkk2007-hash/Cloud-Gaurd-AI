@@ -34,10 +34,10 @@ import AIChatWidget from "../components/AIChatWidget";
 import "./dashboard.css";
 
 const SEVERITY_SERIES = [
-  { key: "CRITICAL", label: "Critical", color: "#fb5262" },
-  { key: "HIGH", label: "High", color: "#f28b3c" },
-  { key: "MEDIUM", label: "Medium", color: "#e8bd4d" },
-  { key: "LOW", label: "Low", color: "#48aef2" },
+  { key: "CRITICAL", label: "Critical", color: "#ef4444" },
+  { key: "HIGH", label: "High", color: "#f97316" },
+  { key: "MEDIUM", label: "Medium", color: "#f59e0b" },
+  { key: "LOW", label: "Low", color: "#10b981" },
 ];
 
 function normalizeHistory(data) {
@@ -585,12 +585,12 @@ function Dashboard() {
           }
           color={
             !hasAccountAndScan
-              ? "blue"
+              ? "neutral"
               : securityLevel === "Excellent" || securityLevel === "Good"
-              ? "green"
+              ? "emerald"
               : securityLevel === "Medium"
-              ? "orange"
-              : "red"
+              ? "amber"
+              : "critical"
           }
         />
 
@@ -610,12 +610,12 @@ function Dashboard() {
           }
           color={
             !hasAccountAndScan
-              ? "blue"
+              ? "neutral"
               : criticalFindingsCount > 0
-              ? "red"
+              ? "critical"
               : totalFindings > 0
-              ? "orange"
-              : "green"
+              ? "amber"
+              : "emerald"
           }
         />
 
@@ -633,7 +633,7 @@ function Dashboard() {
                   : "Discovered in AWS"
                 : "Run a scan to discover inventory"
           }
-          color="cyan"
+          color="emerald"
         />
 
         {/* SCAN COVERAGE */}
@@ -657,12 +657,12 @@ function Dashboard() {
           }
           color={
             !hasAccountAndScan
-              ? "blue"
+              ? "neutral"
               : scanCoverage === "COMPLETE"
-              ? "green"
+              ? "emerald"
               : scanCoverage === "PARTIAL"
-              ? "orange"
-              : "red"
+              ? "amber"
+              : "critical"
           }
         />
 
@@ -745,7 +745,7 @@ function Dashboard() {
                   }}
                 >
                   <CartesianGrid
-                    stroke="#1a2c3b"
+                    stroke="#232833"
                     strokeDasharray="3 5"
                     vertical={false}
                   />
@@ -753,7 +753,7 @@ function Dashboard() {
                   <XAxis
                     dataKey="date"
                     tick={{
-                      fill: "#8ca0b2",
+                      fill: "#9ca3af",
                       fontSize: 11,
                     }}
                     axisLine={false}
@@ -763,7 +763,7 @@ function Dashboard() {
                   <YAxis
                     allowDecimals={false}
                     tick={{
-                      fill: "#8ca0b2",
+                      fill: "#9ca3af",
                       fontSize: 11,
                     }}
                     axisLine={false}
@@ -772,11 +772,11 @@ function Dashboard() {
 
                   <Tooltip
                     contentStyle={{
-                      background: "#0b1722",
+                      background: "#151820",
                       border:
-                        "1px solid #263b4c",
-                      borderRadius: 8,
-                      color: "#e8f0f6",
+                        "1px solid #2d3342",
+                      borderRadius: 6,
+                      color: "#f3f4f6",
                     }}
                   />
 
@@ -841,7 +841,7 @@ function Dashboard() {
                   }}
                 >
                   <CartesianGrid
-                    stroke="#1a2c3b"
+                    stroke="#232833"
                     strokeDasharray="3 5"
                     vertical={false}
                   />
@@ -849,7 +849,7 @@ function Dashboard() {
                   <XAxis
                     dataKey="name"
                     tick={{
-                      fill: "#8ca0b2",
+                      fill: "#9ca3af",
                       fontSize: 11,
                     }}
                     axisLine={false}
@@ -859,7 +859,7 @@ function Dashboard() {
                   <YAxis
                     allowDecimals={false}
                     tick={{
-                      fill: "#8ca0b2",
+                      fill: "#9ca3af",
                       fontSize: 11,
                     }}
                     axisLine={false}
@@ -868,25 +868,25 @@ function Dashboard() {
 
                   <Tooltip
                     contentStyle={{
-                      background: "#0b1722",
+                      background: "#151820",
                       border:
-                        "1px solid #263b4c",
-                      borderRadius: 8,
-                      color: "#e8f0f6",
+                        "1px solid #2d3342",
+                      borderRadius: 6,
+                      color: "#f3f4f6",
                     }}
                   />
 
                   <Bar
                     dataKey="value"
                     name="Resources"
-                    fill="#28b8ef"
+                    fill="#10b981"
                     radius={[
                       4,
                       4,
                       0,
                       0,
                     ]}
-                    maxBarSize={34}
+                    maxBarSize={32}
                   />
                 </BarChart>
               </ResponsiveContainer>

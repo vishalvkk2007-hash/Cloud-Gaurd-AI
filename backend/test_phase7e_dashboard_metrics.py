@@ -206,6 +206,58 @@ class TestPhase7EDashboardMetrics(unittest.TestCase):
         self.assertEqual(data["critical_findings"], 2)  # CRITICAL(1) + HIGH(1)
 
     @patch("app.api.dashboard.get_all_scans")
+    def test_dashboard_collapses_multiple_records_with_same_aws_account_id(self, mock_get_all_scans):
+        """
+        When multiple MongoDB records have different internal account_ids but represent the same
+        real AWS account (same aws_account_id), they must collapse to 1 AWS account and not double-count
+        resources or findings. Only the latest scan for that AWS account is counted.
+        """
+        scan_newer = {
+            "_id": str(ObjectId()),
+            "account_id": self.account_id_1,  # e.g., 'Friend AWS Account' record
+            "aws_account_id": "138218764724",
+            "account_name": "Friend AWS Account",
+            "risk_score": 40.0,
+            "resources": {"ec2": 2, "s3": 3, "iam": 1, "rds": 0, "vpc": 1, "cloudtrail": 0},
+            "findings": [
+                {"id": "F1", "severity": "HIGH", "issue": "SSH Open"},
+            ],
+            "scan_time": "2026-10-16T12:00:00Z",
+            "coverage": "COMPLETE",
+        }
+        scan_older_alias = {
+            "_id": str(ObjectId()),
+            "account_id": self.account_id_2,  # e.g., 'VISHAL' record with different internal ObjectId
+            "aws_account_id": "138218764724",  # SAME AWS account ID
+            "account_name": "VISHAL",
+            "risk_score": 60.0,
+            "resources": {"ec2": 10, "s3": 10, "iam": 10, "rds": 10, "vpc": 10, "cloudtrail": 10},
+            "findings": [
+                {"id": "F_OLD", "severity": "CRITICAL", "issue": "Old Finding"},
+            ],
+            "scan_time": "2026-10-16T10:00:00Z",
+            "coverage": "COMPLETE",
+        }
+
+        mock_get_all_scans.return_value = [scan_newer, scan_older_alias]
+
+        response = self.client.get("/dashboard/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+
+        # Must report exactly 1 unique AWS account
+        self.assertEqual(data["aws_accounts"], 1)
+        # Total scans is 2
+        self.assertEqual(data["total_scans"], 2)
+        # Resources must count only latest scan (2+3+1+0+1+0 = 7), NOT 7 + 60 = 67
+        self.assertEqual(data["total_resources"], 7)
+        # Findings must count only latest scan (1), NOT 1 + 1 = 2
+        self.assertEqual(data["total_findings"], 1)
+        self.assertEqual(data["critical_findings"], 1)  # 1 HIGH
+        self.assertEqual(data["severity_distribution"]["CRITICAL"], 0)
+        self.assertEqual(data["severity_distribution"]["HIGH"], 1)
+
+    @patch("app.api.dashboard.get_all_scans")
     def test_dashboard_partial_coverage_preservation(self, mock_get_all_scans):
         """
         Partial scan coverage and failed regions are faithfully exposed in latest_scan and recent_scans.

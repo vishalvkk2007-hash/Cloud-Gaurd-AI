@@ -85,8 +85,19 @@ export default function EC2Instances() {
   const [actionExecuting, setActionExecuting] = useState(false);
   const [actionFeedback, setActionFeedback] = useState(null); // { type: 'success'|'error', message: '' }
 
+  // Double-invocation & duplicate click prevention ref
+  const isExecutingRef = useRef(false);
+
   // Stale request guard ref
   const latestRequestIdRef = useRef(0);
+
+  // Transitional instance polling (bounded, read-only)
+  const [transitionalPolling, setTransitionalPolling] = useState(false);
+  const [pollAttempt, setPollAttempt] = useState(0);
+  const transitionalPollCountRef = useRef(0);
+  const transitionalPollTimeoutRef = useRef(null);
+  const MAX_TRANSITIONAL_POLLS = 6;
+  const TRANSITIONAL_POLL_INTERVAL_MS = 8000;
 
   // ============================================================
   // LOAD CONNECTED ACCOUNTS
@@ -149,6 +160,7 @@ export default function EC2Instances() {
     async (targetToken = null) => {
       if (!selectedAccountId) return;
 
+      const targetAccountId = selectedAccountId;
       const requestId = ++latestRequestIdRef.current;
       setLoading(true);
       setError(null);
@@ -162,9 +174,12 @@ export default function EC2Instances() {
           params.next_token = targetToken;
         }
 
-        const data = await getEC2Instances(selectedAccountId, params);
+        const data = await getEC2Instances(targetAccountId, params);
 
-        if (requestId !== latestRequestIdRef.current) {
+        if (
+          requestId !== latestRequestIdRef.current ||
+          targetAccountId !== selectedAccountId
+        ) {
           return;
         }
 
@@ -176,7 +191,10 @@ export default function EC2Instances() {
         setCoverage(data.coverage || "COMPLETE");
         setLastRefreshed(data.retrieved_at ? new Date(data.retrieved_at) : new Date());
       } catch (err) {
-        if (requestId !== latestRequestIdRef.current) {
+        if (
+          requestId !== latestRequestIdRef.current ||
+          targetAccountId !== selectedAccountId
+        ) {
           return;
         }
 
@@ -218,6 +236,13 @@ export default function EC2Instances() {
   // Trigger fetch when account, region, or page size changes
   useEffect(() => {
     if (!selectedAccountId) return;
+    if (transitionalPollTimeoutRef.current) {
+      clearTimeout(transitionalPollTimeoutRef.current);
+      transitionalPollTimeoutRef.current = null;
+    }
+    transitionalPollCountRef.current = 0;
+    setPollAttempt(0);
+    setTransitionalPolling(false);
     setCurrentToken(null);
     setPreviousTokens([]);
     fetchInventory(null);
@@ -227,6 +252,27 @@ export default function EC2Instances() {
   const handleAccountChange = (e) => {
     const newId = e.target.value;
     setSelectedAccountId(newId);
+
+    // Invalidate in-flight requests from the previous account
+    latestRequestIdRef.current += 1;
+
+    // Reset transitional polling timer, counter, and attempt state
+    if (transitionalPollTimeoutRef.current) {
+      clearTimeout(transitionalPollTimeoutRef.current);
+      transitionalPollTimeoutRef.current = null;
+    }
+    transitionalPollCountRef.current = 0;
+    setPollAttempt(0);
+    setTransitionalPolling(false);
+
+    // Prevent stale responses and clear previous account inventory immediately
+    setInstances([]);
+    setTotalCount(0);
+    setNextToken(null);
+    setCurrentToken(null);
+    setPreviousTokens([]);
+    setError(null);
+
     const targetAcc = accounts.find(
       (a) =>
         String(a._id) === String(newId) ||
@@ -255,10 +301,52 @@ export default function EC2Instances() {
     fetchInventory(prevT);
   };
 
+  // Bounded read-only polling for transitional instances (e.g. "stopping", "pending")
+  useEffect(() => {
+    const hasTransitional = instances.some((inst) => {
+      const s = (inst.state || "").toLowerCase();
+      return s === "stopping" || s === "pending";
+    });
+
+    if (!hasTransitional) {
+      if (transitionalPollTimeoutRef.current) {
+        clearTimeout(transitionalPollTimeoutRef.current);
+        transitionalPollTimeoutRef.current = null;
+      }
+      transitionalPollCountRef.current = 0;
+      setPollAttempt(0);
+      setTransitionalPolling(false);
+      return;
+    }
+
+    if (transitionalPollCountRef.current >= MAX_TRANSITIONAL_POLLS) {
+      setTransitionalPolling(false);
+      return;
+    }
+
+    setTransitionalPolling(true);
+
+    transitionalPollTimeoutRef.current = setTimeout(() => {
+      if (!selectedAccountId) return;
+      const nextCount = transitionalPollCountRef.current + 1;
+      transitionalPollCountRef.current = nextCount;
+      setPollAttempt(nextCount);
+      // Read-only inventory refresh - never retries or resends mutation
+      fetchInventory(currentToken);
+    }, TRANSITIONAL_POLL_INTERVAL_MS);
+
+    return () => {
+      if (transitionalPollTimeoutRef.current) {
+        clearTimeout(transitionalPollTimeoutRef.current);
+      }
+    };
+  }, [instances, selectedAccountId, currentToken, fetchInventory]);
+
   // ============================================================
   // ACTION MODAL & EXECUTION (PHASE 2C)
   // ============================================================
   const openActionModal = (instance, action) => {
+    if (actionExecuting || isExecutingRef.current) return;
     setActionModal({
       isOpen: true,
       instance,
@@ -268,7 +356,7 @@ export default function EC2Instances() {
   };
 
   const closeActionModal = () => {
-    if (actionExecuting) return;
+    if (actionExecuting || isExecutingRef.current) return;
     setActionModal({
       isOpen: false,
       instance: null,
@@ -278,8 +366,17 @@ export default function EC2Instances() {
   };
 
   const handleExecuteAction = async () => {
-    if (!actionModal.instance || !actionModal.action || !actionConfirmed) return;
+    if (
+      !actionModal.instance ||
+      !actionModal.action ||
+      !actionConfirmed ||
+      actionExecuting ||
+      isExecutingRef.current
+    ) {
+      return;
+    }
 
+    isExecutingRef.current = true;
     setActionExecuting(true);
     setActionFeedback(null);
 
@@ -303,6 +400,10 @@ export default function EC2Instances() {
 
       closeActionModal();
 
+      // Reset poll counter so bounded read-only refresh monitors state until terminal
+      transitionalPollCountRef.current = 0;
+      setPollAttempt(0);
+
       // Refresh inventory to display updated state
       fetchInventory(currentToken);
     } catch (err) {
@@ -316,6 +417,7 @@ export default function EC2Instances() {
         message: detail,
       });
     } finally {
+      isExecutingRef.current = false;
       setActionExecuting(false);
     }
   };
@@ -533,6 +635,26 @@ export default function EC2Instances() {
           {lastRefreshed && (
             <span className="last-refreshed">
               • Updated: {lastRefreshed.toLocaleTimeString()}
+            </span>
+          )}
+          {transitionalPolling && (
+            <span
+              className="transitional-poll-status"
+              style={{
+                marginLeft: "10px",
+                padding: "2px 8px",
+                borderRadius: "6px",
+                background: "rgba(251, 191, 36, 0.15)",
+                color: "var(--accent-amber)",
+                fontSize: "11px",
+                fontWeight: "700",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "5px",
+              }}
+            >
+              <Clock size={12} />
+              Monitoring transition ({pollAttempt}/{MAX_TRANSITIONAL_POLLS})...
             </span>
           )}
         </div>
@@ -826,6 +948,7 @@ export default function EC2Instances() {
                               type="button"
                               className="action-btn btn-start"
                               onClick={() => openActionModal(inst, "start")}
+                              disabled={actionExecuting}
                               title="Start EC2 Instance"
                               aria-label={`Start instance ${inst.instance_id}`}
                             >
@@ -840,6 +963,7 @@ export default function EC2Instances() {
                                 type="button"
                                 className="action-btn btn-stop"
                                 onClick={() => openActionModal(inst, "stop")}
+                                disabled={actionExecuting}
                                 title="Stop EC2 Instance"
                                 aria-label={`Stop instance ${inst.instance_id}`}
                               >
@@ -850,6 +974,7 @@ export default function EC2Instances() {
                                 type="button"
                                 className="action-btn btn-reboot"
                                 onClick={() => openActionModal(inst, "reboot")}
+                                disabled={actionExecuting}
                                 title="Reboot EC2 Instance"
                                 aria-label={`Reboot instance ${inst.instance_id}`}
                               >

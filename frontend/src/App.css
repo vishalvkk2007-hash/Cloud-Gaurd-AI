@@ -1,30 +1,30 @@
 :root {
-  --cg-bg: #06101f;
-  --cg-bg-soft: #09172a;
-  --cg-surface: #0c1b30;
-  --cg-surface-strong: #11233a;
-  --cg-card: #0d1c31;
-  --cg-card-strong: #14283e;
-  --cg-border: #20364e;
-  --cg-border-active: #3c816f;
-  --cg-primary: #56e6b5;
-  --cg-primary-bright: #6af0c1;
-  --cg-primary-dark: #27b98c;
-  --cg-success: #56e6b5;
+  --cg-bg: var(--bg-deep, #0c0e12);
+  --cg-bg-soft: var(--bg-base, #12151a);
+  --cg-surface: var(--bg-surface, #171b22);
+  --cg-surface-strong: var(--bg-elevated, #1e232d);
+  --cg-card: var(--bg-card, #151820);
+  --cg-card-strong: #1a1e27;
+  --cg-border: var(--border-default, #2d3342);
+  --cg-border-active: var(--accent-primary, #10b981);
+  --cg-primary: var(--accent-primary, #10b981);
+  --cg-primary-bright: var(--accent-bright, #34d399);
+  --cg-primary-dark: var(--accent-dark, #059669);
+  --cg-success: #10b981;
   --cg-critical: #ef4444;
   --cg-high: #f97316;
   --cg-medium: #f59e0b;
-  --cg-low: #56e6b5;
-  --cg-text: #e4edf0;
-  --cg-text-secondary: #a8bac8;
-  --cg-text-muted: #74899d;
-  --cg-shadow-sm: 0 8px 20px rgba(0, 0, 0, 0.22);
-  --cg-shadow-md: 0 14px 32px rgba(0, 0, 0, 0.28);
-  --cg-shadow-lg: 0 20px 42px rgba(0, 0, 0, 0.38);
-  --cg-radius-sm: 8px;
-  --cg-radius-md: 12px;
-  --cg-radius-lg: 16px;
-  --cg-radius-xl: 20px;
+  --cg-low: #10b981;
+  --cg-text: var(--text-primary, #f3f4f6);
+  --cg-text-secondary: var(--text-secondary, #9ca3af);
+  --cg-text-muted: var(--text-muted, #6b7280);
+  --cg-shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.25);
+  --cg-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --cg-shadow-lg: 0 16px 36px rgba(0, 0, 0, 0.45);
+  --cg-radius-sm: 6px;
+  --cg-radius-md: 8px;
+  --cg-radius-lg: 12px;
+  --cg-radius-xl: 16px;
 }
 
 .route-loading {
@@ -333,13 +333,13 @@ img {
 .score-card {
   padding: 22px;
 
-  background: #ffffff;
+  background: var(--cg-card);
 
   border-radius: 16px;
 
   border: 1px solid var(--cg-border);
 
-  box-shadow: var(--cg-shadow);
+  box-shadow: var(--cg-shadow-sm);
 
   position: relative;
 
@@ -528,15 +528,15 @@ img {
 .finding-card {
   display: flex;
 
-  background: #ffffff;
+  background: var(--cg-card);
 
-  border: 1px solid #c5d6e8;
+  border: 1px solid var(--cg-border);
 
   border-radius: 16px;
 
   overflow: hidden;
 
-  box-shadow: var(--cg-shadow);
+  box-shadow: var(--cg-shadow-sm);
 }
 
 .finding-severity {
@@ -646,15 +646,15 @@ img {
 }
 
 .finding-explanation {
-  background: #fff7ed;
+  background: rgba(245, 158, 11, 0.1);
 
-  border: 1px solid #fed7aa;
+  border: 1px solid rgba(245, 158, 11, 0.3);
 }
 
 .recommended-action {
-  background: #eff6ff;
+  background: rgba(16, 185, 129, 0.1);
 
-  border: 1px solid #bfdbfe;
+  border: 1px solid rgba(16, 185, 129, 0.3);
 }
 
 .warning-icon {

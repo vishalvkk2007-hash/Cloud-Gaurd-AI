@@ -1,4 +1,4 @@
-/* Shared visual contract for legacy page styles. */
+/* Shared visual contract for legacy and sub-page styles */
 :root {
   color-scheme: dark;
 }
@@ -7,9 +7,85 @@ body,
 #root,
 .app-layout,
 .main-section,
-.page-content {
-  background-color: var(--bg-deep);
-  color: var(--text-primary);
+.page-content,
+.compliance-page,
+.remediation-page,
+.net-page-container,
+.security-page,
+.findings-page,
+.dashboard-page,
+.history-page,
+.reports-page,
+.ec2-inventory-page,
+.iam-page,
+.settings-page,
+.team-members-page,
+.usage-page {
+  background-color: var(--bg-deep) !important;
+  color: var(--text-primary) !important;
+}
+
+/* Light theme overrides */
+.light-theme {
+  color-scheme: light;
+}
+
+.light-theme,
+.light-theme body,
+.light-theme #root,
+.light-theme .app-layout,
+.light-theme .main-section,
+.light-theme .page-content,
+.light-theme .compliance-page,
+.light-theme .remediation-page,
+.light-theme .net-page-container,
+.light-theme .security-page,
+.light-theme .findings-page,
+.light-theme .dashboard-page,
+.light-theme .history-page,
+.light-theme .reports-page,
+.light-theme .ec2-inventory-page,
+.light-theme .iam-page,
+.light-theme .settings-page,
+.light-theme .team-members-page,
+.light-theme .usage-page {
+  background-color: var(--bg-base) !important;
+  color: var(--text-primary) !important;
+}
+
+/* Guard against pure-white surfaces in dark mode */
+:root:not(.light-theme) .remediation-page .summary-card,
+:root:not(.light-theme) .remediation-page .remediation-table-card,
+:root:not(.light-theme) .remediation-page .remediation-details-card,
+:root:not(.light-theme) .remediation-page .remediation-security-note,
+:root:not(.light-theme) .compliance-page .overall-score-card,
+:root:not(.light-theme) .compliance-page .framework-overview-card,
+:root:not(.light-theme) .compliance-page .controls-card,
+:root:not(.light-theme) .compliance-page .trend-card,
+:root:not(.light-theme) .compliance-page .history-card,
+:root:not(.light-theme) .compliance-page .statistics-card,
+:root:not(.light-theme) .compliance-page .framework-selector,
+:root:not(.light-theme) .compliance-page .control-modal,
+:root:not(.light-theme) .findings-table-card,
+:root:not(.light-theme) .finding-details,
+:root:not(.light-theme) .score-card,
+:root:not(.light-theme) .finding-card {
+  background-color: var(--bg-card) !important;
+  border-color: var(--border-default) !important;
+  color: var(--text-primary) !important;
+}
+
+:root:not(.light-theme) .remediation-search,
+:root:not(.light-theme) .remediation-toolbar select,
+:root:not(.light-theme) .remediation-table-card .refresh-button,
+:root:not(.light-theme) .compliance-page .refresh-button,
+:root:not(.light-theme) .compliance-page .view-control-button,
+:root:not(.light-theme) .compliance-page .secondary-button,
+:root:not(.light-theme) .details-close,
+:root:not(.light-theme) .modal-close {
+  background-color: var(--bg-elevated) !important;
+  border-color: var(--border-default) !important;
+  color: var(--text-primary) !important;
 }
 
 progress,
@@ -22,9 +98,10 @@ meter {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #29435a;
+  background: #2B3745;
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3b5a70;
+  background: #3B4B5E;
 }

@@ -418,6 +418,40 @@ function History() {
     return "posture-unknown";
   };
 
+  const getCoverageBadge = (coverage) => {
+    if (!coverage) {
+      return {
+        label: "UNAVAILABLE",
+        bg: "rgba(148, 163, 184, 0.12)",
+        color: "#94a3b8",
+        border: "1px solid rgba(148, 163, 184, 0.25)",
+      };
+    }
+    const norm = String(coverage).toUpperCase();
+    if (norm === "COMPLETE") {
+      return {
+        label: "COMPLETE",
+        bg: "rgba(16, 185, 129, 0.15)",
+        color: "#10b981",
+        border: "1px solid rgba(16, 185, 129, 0.3)",
+      };
+    }
+    if (norm === "PARTIAL") {
+      return {
+        label: "PARTIAL",
+        bg: "rgba(245, 158, 11, 0.15)",
+        color: "#f59e0b",
+        border: "1px solid rgba(245, 158, 11, 0.3)",
+      };
+    }
+    return {
+      label: norm,
+      bg: "rgba(239, 68, 68, 0.15)",
+      color: "#ef4444",
+      border: "1px solid rgba(239, 68, 68, 0.3)",
+    };
+  };
+
   // ============================================================
   // UI
   // ============================================================
@@ -441,7 +475,7 @@ function History() {
         </div>
 
         <button
-          className="history-refresh-button"
+          className="history-refresh-btn"
           onClick={loadHistory}
           disabled={loading}
         >
@@ -504,6 +538,7 @@ function History() {
                 <th>AWS Account</th>
                 <th>Risk Score</th>
                 <th>Security Level</th>
+                <th>Coverage</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -512,7 +547,7 @@ function History() {
               {loading ? (
                 <tr>
                   <td
-                    colSpan="5"
+                    colSpan="6"
                     className="history-empty"
                   >
                     Loading scan history...
@@ -522,7 +557,7 @@ function History() {
                 0 ? (
                 <tr>
                   <td
-                    colSpan="5"
+                    colSpan="6"
                     className="history-empty"
                   >
                     No scan records found.
@@ -578,6 +613,28 @@ function History() {
                           >
                             {level}
                           </span>
+                        </td>
+
+                        <td>
+                          {(() => {
+                            const badge = getCoverageBadge(scan.coverage);
+                            return (
+                              <span
+                                style={{
+                                  display: "inline-block",
+                                  padding: "2px 8px",
+                                  borderRadius: "4px",
+                                  fontSize: "12px",
+                                  fontWeight: "600",
+                                  backgroundColor: badge.bg,
+                                  color: badge.color,
+                                  border: badge.border,
+                                }}
+                              >
+                                {badge.label}
+                              </span>
+                            );
+                          })()}
                         </td>
 
                         <td>
@@ -697,7 +754,52 @@ function History() {
                   )}
                 </strong>
               </div>
+
+              <div>
+                <span>
+                  Scan Coverage
+                </span>
+
+                <strong
+                  style={{
+                    color: getCoverageBadge(selectedScan?.coverage).color,
+                  }}
+                >
+                  {getCoverageBadge(selectedScan?.coverage).label}
+                </strong>
+              </div>
             </div>
+
+            {selectedScan?.service_coverage && typeof selectedScan.service_coverage === "object" && Object.keys(selectedScan.service_coverage).length > 0 && (
+              <div className="scan-service-coverage-section" style={{ marginTop: "16px", padding: "16px", background: "var(--bg-elevated)", borderRadius: "var(--radius-lg)", border: "1px solid var(--border-default)" }}>
+                <h3 style={{ fontSize: "12px", fontWeight: "700", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "12px" }}>
+                  Verified Service Coverage
+                </h3>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "10px" }}>
+                  {Object.entries(selectedScan.service_coverage).map(([svc, info]) => {
+                    const status = info?.status || "UNKNOWN";
+                    const isComplete = status === "COMPLETE";
+                    const isPartial = status === "PARTIAL";
+                    const color = isComplete ? "#10b981" : isPartial ? "#f59e0b" : "#ef4444";
+                    const bg = isComplete ? "rgba(16, 185, 129, 0.1)" : isPartial ? "rgba(245, 158, 11, 0.1)" : "rgba(239, 68, 68, 0.1)";
+                    const border = isComplete ? "rgba(16, 185, 129, 0.25)" : isPartial ? "rgba(245, 158, 11, 0.25)" : "rgba(239, 68, 68, 0.25)";
+                    return (
+                      <div key={svc} style={{ padding: "10px", borderRadius: "var(--radius-md)", background: bg, border: `1px solid ${border}` }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
+                          <span style={{ fontSize: "11px", fontWeight: "700", color: "var(--text-bright)", textTransform: "uppercase" }}>{svc}</span>
+                          <span style={{ fontSize: "10px", fontWeight: "700", color }}>{status}</span>
+                        </div>
+                        {info?.checks_total > 0 && (
+                          <div style={{ fontSize: "11px", color: "var(--text-secondary)" }}>
+                            {info.checks_passed}/{info.checks_total} checks verified
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {detailsLoading && (
               <div className="details-loading">

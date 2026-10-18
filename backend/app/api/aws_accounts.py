@@ -1,4 +1,5 @@
 import os
+from typing import Optional
 from fastapi import APIRouter, HTTPException, Depends, Request
 
 from app.models.aws_account import (
@@ -248,6 +249,9 @@ def connect_aws_account(
         data["user_id"] = user_id
 
         data["organization_id"] = organization_id
+
+        # Enforce initial status to prevent client-side status spoofing
+        data["status"] = "pending_verification"
 
         account = create_aws_account(
             data
@@ -554,6 +558,8 @@ def test_aws_account_connection(
 @router.get("/scan/{account_id}")
 def scan_aws_alias(
     account_id: str,
+    region: Optional[str] = None,
+    services: Optional[str] = None,
     current_user=Depends(verify_token)
 ):
     """
@@ -563,5 +569,7 @@ def scan_aws_alias(
     from app.api.cloud import scan_aws
     return scan_aws(
         account_id=account_id,
-        current_user=current_user
+        current_user=current_user,
+        region=region,
+        services=services,
     )

@@ -147,7 +147,7 @@ def collect_relationship_inventory(ec2, iam, rds=None, lambda_client=None, accou
 
         profile = instance.get("IamInstanceProfile") or {}
         profile_arn = _text(profile.get("Arn"))
-        if profile_arn:
+        if profile_arn and iam is not None:
             profile_name = profile_arn.rsplit("/", 1)[-1]
             profile_obj = _safe(lambda: iam.get_instance_profile(InstanceProfileName=profile_name).get("InstanceProfile", {}), {})
             for role in profile_obj.get("Roles", []) or []:
@@ -168,20 +168,21 @@ def collect_relationship_inventory(ec2, iam, rds=None, lambda_client=None, accou
                         add_rel("IAM_ROLE", role_id, "IAM_POLICY", pid, "GRANTS", _evidence("iam.list_attached_role_policies", role_name=role_name, role_arn=role_arn, policy_arn=parn))
 
     # IAM users -> attached managed policies
-    users = _safe(lambda: _pages(iam.list_users, "Users"), [])
-    for user in users:
-        uname = _text(user.get("UserName")); uarn = _text(user.get("Arn"))
-        if not uname:
-            continue
-        inventory["users"][uname] = _node("IAM_USER", uname, uname, uarn, "IAM")
-        attached = _safe(lambda: _pages(iam.list_attached_user_policies, "AttachedPolicies", UserName=uname), [])
-        for policy in attached:
-            parn = _text(policy.get("PolicyArn")); pname = _text(policy.get("PolicyName"))
-            pid = parn or pname
-            if not pid:
+    if iam is not None:
+        users = _safe(lambda: _pages(iam.list_users, "Users"), [])
+        for user in users:
+            uname = _text(user.get("UserName")); uarn = _text(user.get("Arn"))
+            if not uname:
                 continue
-            inventory["policies"].setdefault(pid, _node("IAM_POLICY", pid, pname, parn, "IAM"))
-            add_rel("IAM_USER", uname, "IAM_POLICY", pid, "GRANTS", _evidence("iam.list_attached_user_policies", user_name=uname, policy_arn=parn))
+            inventory["users"][uname] = _node("IAM_USER", uname, uname, uarn, "IAM")
+            attached = _safe(lambda: _pages(iam.list_attached_user_policies, "AttachedPolicies", UserName=uname), [])
+            for policy in attached:
+                parn = _text(policy.get("PolicyArn")); pname = _text(policy.get("PolicyName"))
+                pid = parn or pname
+                if not pid:
+                    continue
+                inventory["policies"].setdefault(pid, _node("IAM_POLICY", pid, pname, parn, "IAM"))
+                add_rel("IAM_USER", uname, "IAM_POLICY", pid, "GRANTS", _evidence("iam.list_attached_user_policies", user_name=uname, policy_arn=parn))
 
     # Lambda -> execution role; Lambda VPC -> security groups/subnets
     if lambda_client is not None:
