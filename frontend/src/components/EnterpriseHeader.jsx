@@ -1,10 +1,17 @@
 import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { AlertTriangle, CheckCircle2, FileText, Loader2, Play } from "lucide-react";
 
 import "./EnterpriseHeader.css";
 import api from "../services/api";
 
-function EnterpriseHeader({ onRefresh, awsConnected, lastScan }) {
+function EnterpriseHeader({
+  onRefresh,
+  awsConnected,
+  lastScan,
+  isScanning = false,
+  lastScanStatus = "completed",
+}) {
   const navigate = useNavigate();
 
   const [showScanner, setShowScanner] = useState(false);
@@ -387,40 +394,67 @@ function EnterpriseHeader({ onRefresh, awsConnected, lastScan }) {
           {/* HEADER TITLE */}
           <div className="header-title">
             <h1>
-              CloudGuardAI Security Operations
+              Cloud Security Overview
             </h1>
 
             <p>
-              Monitor, detect, and secure your
-              cloud infrastructure with
-              AI-powered insights.
+              Continuous cloud posture assessment, active risk detection, and automated compliance monitoring across your AWS infrastructure.
             </p>
 
-            <div className="scan-info">
-              Last scan: {lastScan}
+            <div className="scan-info-row">
+              {startingScan || isScanning ? (
+                <span className="scan-badge is-running">
+                  <Loader2 size={13} className="spin-icon" />
+                  <span>Security scan in progress...</span>
+                </span>
+              ) : lastScanStatus === "failed" ? (
+                <span className="scan-badge is-failed">
+                  <AlertTriangle size={13} />
+                  <span>Last scan failed &bull; {lastScan}</span>
+                </span>
+              ) : lastScanStatus === "partial" ? (
+                <span className="scan-badge is-warning">
+                  <AlertTriangle size={13} />
+                  <span>Last scan partial &bull; {lastScan}</span>
+                </span>
+              ) : lastScan && lastScan !== "Never" ? (
+                <span className="scan-badge is-success">
+                  <CheckCircle2 size={13} />
+                  <span>Last successful scan: {lastScan}</span>
+                </span>
+              ) : (
+                <span className="scan-badge is-empty">
+                  <span>No scans recorded yet</span>
+                </span>
+              )}
             </div>
           </div>
 
           {/* HEADER ACTIONS */}
           <div className="header-actions">
-
             <button
               type="button"
               className="header-btn primary-btn"
               onClick={startScan}
-              disabled={startingScan}
+              disabled={startingScan || isScanning}
+              aria-label="Start new AWS security scan"
             >
-              {startingScan
-                ? "Scan Starting..."
-                : "Start New Scan"}
+              {startingScan || isScanning ? (
+                <Loader2 size={15} className="spin-icon" />
+              ) : (
+                <Play size={15} />
+              )}
+              <span>{startingScan || isScanning ? "Scanning..." : "Start New Scan"}</span>
             </button>
 
             <button
               type="button"
               className="header-btn secondary-btn"
               onClick={downloadReport}
+              aria-label="Generate and download PDF security report"
             >
-              Generate Report
+              <FileText size={15} />
+              <span>Generate Report</span>
             </button>
           </div>
         </div>

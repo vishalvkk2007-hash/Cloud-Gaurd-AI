@@ -220,6 +220,51 @@ class TestAWSConnectionVerification(unittest.TestCase):
         self.assertTrue(verify_external_id_binding(data["external_id"], self.org_alpha))
         self.assertIn("trust_policy_template", data)
 
+    def test_setup_intent_permissions_template_lifecycle_actions(self):
+        """Permissions policy template contains start, stop, and reboot across regions, excluding termination."""
+        self.current_user = {
+            "_id": self.user_owner_id,
+            "organization": self.org_alpha,
+            "email": "owner@alpha.com",
+        }
+        res = self.client.get("/aws/setup-intent")
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertIn("permissions_policy_template", data)
+        statements = data["permissions_policy_template"]["Statement"]
+        lifecycle_stmt = next(s for s in statements if s.get("Sid") == "CloudGuardAIEC2LifecycleControls")
+        actions = lifecycle_stmt["Action"]
+        self.assertIn("ec2:StartInstances", actions)
+        self.assertIn("ec2:StopInstances", actions)
+        self.assertIn("ec2:RebootInstances", actions)
+        self.assertNotIn("ec2:TerminateInstances", actions)
+        self.assertEqual(lifecycle_stmt["Resource"], "arn:aws:ec2:*:<CUSTOMER_ACCOUNT_ID>:instance/*")
+
+    def test_setup_intent_with_custom_aws_account_id(self):
+        """When an authorized owner passes aws_account_id, the placeholder is replaced."""
+        self.current_user = {
+            "_id": self.user_owner_id,
+            "organization": self.org_alpha,
+            "email": "owner@alpha.com",
+        }
+        res = self.client.get("/aws/setup-intent?aws_account_id=138218764724")
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        statements = data["permissions_policy_template"]["Statement"]
+        lifecycle_stmt = next(s for s in statements if s.get("Sid") == "CloudGuardAIEC2LifecycleControls")
+        self.assertEqual(lifecycle_stmt["Resource"], "arn:aws:ec2:*:138218764724:instance/*")
+
+    def test_setup_intent_invalid_aws_account_id_rejected(self):
+        """Passing an invalid or malformed AWS account ID to setup-intent returns 400."""
+        self.current_user = {
+            "_id": self.user_owner_id,
+            "organization": self.org_alpha,
+            "email": "owner@alpha.com",
+        }
+        for bad_id in ["123", "abc", "13821876472a", "138218764724999"]:
+            res = self.client.get(f"/aws/setup-intent?aws_account_id={bad_id}")
+            self.assertEqual(res.status_code, 400)
+
     def test_setup_intent_rejected_for_viewer(self):
         """Viewers are rejected with 403 when requesting setup intent."""
         self.current_user = {

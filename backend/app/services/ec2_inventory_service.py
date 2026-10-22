@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import logging
 import concurrent.futures
 from datetime import datetime, timezone
 import re
@@ -13,6 +14,8 @@ from typing import Any, Dict, List, Optional
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.services.aws_connection import AWS_CONFIG
+
+logger = logging.getLogger("cloudguardai.ec2_inventory")
 
 # Standard AWS region format (e.g. us-east-1, ap-south-1, eu-central-1)
 AWS_REGION_REGEX = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d+$")
@@ -29,6 +32,37 @@ STANDARD_AWS_REGIONS = [
     "ap-northeast-1",
     "sa-east-1",
 ]
+
+AWS_REGION_NAMES: Dict[str, str] = {
+    "ap-south-1": "Asia Pacific (Mumbai)",
+    "ap-south-2": "Asia Pacific (Hyderabad)",
+    "us-east-1": "US East (N. Virginia)",
+    "us-east-2": "US East (Ohio)",
+    "us-west-1": "US West (N. California)",
+    "us-west-2": "US West (Oregon)",
+    "eu-west-1": "Europe (Ireland)",
+    "eu-west-2": "Europe (London)",
+    "eu-west-3": "Europe (Paris)",
+    "eu-central-1": "Europe (Frankfurt)",
+    "eu-central-2": "Europe (Zurich)",
+    "eu-north-1": "Europe (Stockholm)",
+    "eu-south-1": "Europe (Milan)",
+    "eu-south-2": "Europe (Spain)",
+    "ap-southeast-1": "Asia Pacific (Singapore)",
+    "ap-southeast-2": "Asia Pacific (Sydney)",
+    "ap-southeast-3": "Asia Pacific (Jakarta)",
+    "ap-southeast-4": "Asia Pacific (Melbourne)",
+    "ap-northeast-1": "Asia Pacific (Tokyo)",
+    "ap-northeast-2": "Asia Pacific (Seoul)",
+    "ap-northeast-3": "Asia Pacific (Osaka)",
+    "ca-central-1": "Canada (Central)",
+    "ca-west-1": "Canada West (Calgary)",
+    "sa-east-1": "South America (São Paulo)",
+    "me-south-1": "Middle East (Bahrain)",
+    "me-central-1": "Middle East (UAE)",
+    "il-central-1": "Israel (Tel Aviv)",
+    "af-south-1": "Africa (Cape Town)",
+}
 
 MAX_INVENTORY_SAFE_LIMIT = 1000
 
@@ -280,4 +314,73 @@ def discover_multi_region_ec2_inventory(
         "coverage": coverage,
         "retrieved_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+def discover_account_ec2_regions(
+    session: Any,
+    fallback_regions: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """
+    Discover available / enabled AWS regions for a connected customer AWS account
+    using ec2:DescribeRegions. Falls back gracefully to STANDARD_AWS_REGIONS if
+    DescribeRegions is not permitted or fails.
+    """
+    if session is None:
+        raise ValueError("AWS session is required for region discovery.")
+
+    fallback_list = fallback_regions or STANDARD_AWS_REGIONS
+    try:
+        ec2_client = session.client("ec2", config=AWS_CONFIG)
+        resp = ec2_client.describe_regions(AllRegions=False)
+        regions_data = resp.get("Regions") or []
+        discovered_ids = [
+            r["RegionName"]
+            for r in regions_data
+            if isinstance(r, dict) and r.get("RegionName")
+        ]
+        if discovered_ids:
+            discovered_ids.sort()
+            region_items = [
+                {
+                    "id": rid,
+                    "name": f"{AWS_REGION_NAMES.get(rid, rid)} - {rid}",
+                    "opt_in_status": next(
+                        (
+                            r.get("OptInStatus", "opt-in-not-required")
+                            for r in regions_data
+                            if r.get("RegionName") == rid
+                        ),
+                        "opt-in-not-required",
+                    ),
+                }
+                for rid in discovered_ids
+            ]
+            return {
+                "regions": region_items,
+                "region_ids": discovered_ids,
+                "is_fallback": False,
+                "count": len(region_items),
+            }
+    except Exception as exc:
+        logger.warning(
+            "Dynamic DescribeRegions query failed (%s); using standard region fallback.",
+            exc,
+        )
+
+    # Fallback to standard maintained regions
+    region_items = [
+        {
+            "id": rid,
+            "name": f"{AWS_REGION_NAMES.get(rid, rid)} - {rid}",
+            "opt_in_status": "opt-in-not-required",
+        }
+        for rid in fallback_list
+    ]
+    return {
+        "regions": region_items,
+        "region_ids": fallback_list.copy(),
+        "is_fallback": True,
+        "count": len(region_items),
+    }
+
 

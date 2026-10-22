@@ -309,6 +309,97 @@ class TestPhase7EDashboardMetrics(unittest.TestCase):
         self.assertEqual(data["aws_accounts"], 0)
         self.assertIsNone(data["latest_scan"])
 
+    @patch("app.api.dashboard.get_all_scans")
+    def test_dashboard_zero_findings_mixed_severities(self, mock_get_all_scans):
+        """Validates that a scan with zero critical findings correctly reports 0 and non-zero counts."""
+        mock_get_all_scans.return_value = [
+            {
+                "_id": str(ObjectId()),
+                "account_id": self.account_id_1,
+                "aws_account_id": self.aws_account_num_1,
+                "account_name": "Test-Account",
+                "risk_score": 90.0,
+                "security_level": "Good",
+                "resources": {"ec2": 3, "s3": 2},
+                "findings": [
+                    {"id": "M1", "severity": "MEDIUM", "issue": "TLS 1.0 Enabled"},
+                    {"id": "L1", "severity": "LOW", "issue": "Bucket Missing Tag"},
+                ],
+                "scan_time": "2026-10-19T10:00:00Z",
+                "coverage": "COMPLETE",
+                "status": "completed",
+            }
+        ]
+
+        response = self.client.get("/dashboard/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+
+        self.assertEqual(data["total_findings"], 2)
+        self.assertEqual(data["critical_findings"], 0)  # 0 Critical + 0 High
+        self.assertEqual(data["severity_distribution"]["CRITICAL"], 0)
+        self.assertEqual(data["severity_distribution"]["HIGH"], 0)
+        self.assertEqual(data["severity_distribution"]["MEDIUM"], 1)
+        self.assertEqual(data["severity_distribution"]["LOW"], 1)
+
+    @patch("app.api.dashboard.get_all_scans")
+    def test_dashboard_security_level_prioritizes_analyzer_posture(self, mock_get_all_scans):
+        """Verified security_level from aws_analyzer on the latest scan is preserved as authoritative."""
+        mock_get_all_scans.return_value = [
+            {
+                "_id": str(ObjectId()),
+                "account_id": self.account_id_1,
+                "aws_account_id": self.aws_account_num_1,
+                "risk_score": 85.0,
+                "security_level": "Good",
+                "resources": {"ec2": 2},
+                "findings": [],
+                "scan_time": "2026-10-19T10:30:00Z",
+                "coverage": "COMPLETE",
+                "status": "completed",
+            }
+        ]
+
+        response = self.client.get("/dashboard/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+
+        self.assertEqual(data["security_level"], "Good")
+        self.assertEqual(data["latest_scan"]["security_level"], "Good")
+        self.assertEqual(data["latest_risk_score"], 85.0)
+
+    @patch("app.api.dashboard.get_all_scans")
+    def test_dashboard_missing_service_counts_preserves_zeros(self, mock_get_all_scans):
+        """Omitted or zero service counts in scan resources are safely preserved as valid integer zeros."""
+        mock_get_all_scans.return_value = [
+            {
+                "_id": str(ObjectId()),
+                "account_id": self.account_id_1,
+                "aws_account_id": self.aws_account_num_1,
+                "risk_score": 95.0,
+                "security_level": "Excellent",
+                "resources": {"ec2": 4, "s3": 0},  # iam, rds, vpc, cloudtrail omitted
+                "findings": [],
+                "scan_time": "2026-10-19T11:00:00Z",
+                "coverage": "COMPLETE",
+                "status": "completed",
+            }
+        ]
+
+        response = self.client.get("/dashboard/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+
+        dist = data["resource_distribution"]
+        self.assertEqual(dist["ec2"], 4)
+        self.assertEqual(dist["s3"], 0)
+        self.assertEqual(dist["iam"], 0)
+        self.assertEqual(dist["rds"], 0)
+        self.assertEqual(dist["vpc"], 0)
+        self.assertEqual(dist["cloudtrail"], 0)
+        self.assertEqual(data["total_resources"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()
+

@@ -6,7 +6,7 @@
 from datetime import datetime, timezone
 import hashlib
 import logging
-from typing import Optional
+from typing import Optional, List
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from botocore.exceptions import BotoCoreError, ClientError
@@ -52,11 +52,14 @@ from pydantic import BaseModel
 from app.services.ec2_inventory_service import (
     fetch_ec2_instances_inventory,
     discover_multi_region_ec2_inventory,
+    discover_account_ec2_regions,
     validate_aws_region,
 )
 
 from app.services.ec2_control_service import (
     execute_ec2_instance_action,
+    preview_bulk_ec2_action,
+    execute_bulk_ec2_action,
     EC2ControlExecutionError,
 )
 
@@ -899,6 +902,113 @@ def _build_scan_security_graph(relationship_inventory, findings=None):
 
 
 # ============================================================
+# EC2 REGION DISCOVERY & SUPPORTED REGIONS (READ-ONLY)
+# ============================================================
+
+@router.get("/aws/ec2/{account_id}/regions")
+def list_ec2_regions(
+    account_id: str,
+    current_user=Depends(verify_token),
+):
+    """
+    Discover or return standard supported AWS regions for the connected AWS account.
+
+    Enforces:
+    - JWT authentication
+    - Organization tenant isolation
+    - Connected AWS account ownership
+    - AWS STS identity verification
+    - Read-only DescribeRegions execution with graceful standard fallback
+    """
+    user_id = str(current_user["_id"])
+    organization_id = _safe_string(current_user.get("organization"))
+    if not organization_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Organization context is required.",
+        )
+
+    clean_account_id = str(account_id or "").strip()
+    if not clean_account_id:
+        raise HTTPException(
+            status_code=400,
+            detail="AWS Account ID is required.",
+        )
+
+    # Tenant-scoped account lookup
+    aws_account = get_account(
+        clean_account_id,
+        organization_id=organization_id,
+    )
+    if not aws_account:
+        raise HTTPException(
+            status_code=404,
+            detail="AWS Account not found.",
+        )
+
+    if aws_account.get("status") == "disconnected":
+        raise HTTPException(
+            status_code=400,
+            detail="AWS account is disconnected. Please reconnect or verify the account.",
+        )
+
+    role_arn = _safe_string(aws_account.get("role_arn"))
+    if not role_arn:
+        raise HTTPException(
+            status_code=400,
+            detail="AWS account is missing configured role_arn.",
+        )
+
+    # Assume AWS IAM role with temporary credentials
+    try:
+        session = assume_aws_role(
+            role_arn,
+            region="us-east-1",
+            external_id=aws_account.get("external_id"),
+        )
+    except Exception as assume_err:
+        logger.warning(
+            "EC2 regions role assumption failed account_id=%s: %s",
+            clean_account_id,
+            assume_err,
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="Failed to assume AWS role for the connected account. Verify IAM trust relationship.",
+        )
+
+    # Verify assumed role matches expected AWS account
+    stored_aws_account_id = _safe_string(
+        aws_account.get("aws_account_id") or aws_account.get("account") or ""
+    )
+    try:
+        verify_aws_account(session, stored_aws_account_id)
+    except PermissionError as perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=str(perm_err),
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=403,
+            detail="Unable to verify AWS account identity.",
+        )
+
+    discovery_result = discover_account_ec2_regions(session=session)
+    return {
+        "status": "success",
+        "account_id": str(aws_account.get("_id", clean_account_id)),
+        "aws_account_id": stored_aws_account_id,
+        "account_name": aws_account.get("account_name"),
+        "default_region": aws_account.get("region") or "ap-south-1",
+        "regions": discovery_result["regions"],
+        "region_ids": discovery_result["region_ids"],
+        "is_fallback": discovery_result["is_fallback"],
+        "count": discovery_result["count"],
+    }
+
+
+# ============================================================
 # EC2 RESOURCE INVENTORY (READ-ONLY)
 # ============================================================
 
@@ -1200,6 +1310,161 @@ def control_ec2_instance(
         raise HTTPException(
             status_code=500,
             detail="An unexpected error occurred while executing the EC2 control action.",
+        )
+
+
+class EC2BulkActionPreviewRequest(BaseModel):
+    action: str
+    region: Optional[str] = None
+    all_regions: bool = False
+
+
+@router.post("/aws/ec2/{account_id}/bulk-action/preview")
+def preview_ec2_bulk_action(
+    account_id: str,
+    payload: EC2BulkActionPreviewRequest,
+    request: Request = None,
+    current_user=Depends(verify_token),
+):
+    """
+    Preview bulk Start or Stop action on EC2 instances for an account.
+
+    Enforces:
+    - Authentication and organization tenant isolation
+    - Owner and Admin role RBAC
+    - EC2 remediation governance check
+    - Zero live mutations (read-only preview)
+    """
+    request_id = ""
+    if request:
+        request_id = (
+            request.headers.get("x-request-id")
+            or request.headers.get("x-correlation-id")
+            or getattr(request.state, "request_id", "")
+            or ""
+        )
+
+    ctx = _coerce_cloud_tenant_context(current_user)
+
+    try:
+        return preview_bulk_ec2_action(
+            account_id=account_id,
+            action=payload.action,
+            region=payload.region,
+            all_regions=payload.all_regions,
+            user_id=ctx.user_id,
+            organization_id=ctx.organization_id,
+            role=ctx.role,
+            request_id=request_id or None,
+        )
+    except EC2ControlExecutionError as err:
+        logger.warning(
+            "[REQ:%s] EC2 bulk preview error [%s - %s]: %s (user_id=%s, org_id=%s)",
+            request_id or "N/A",
+            err.status_code,
+            err.code,
+            err.public_message,
+            ctx.user_id,
+            ctx.organization_id,
+        )
+        raise HTTPException(
+            status_code=err.status_code,
+            detail=err.public_message,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(
+            "[REQ:%s] Unexpected error in EC2 bulk preview: %s",
+            request_id or "N/A",
+            exc,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="An unexpected error occurred while generating the bulk EC2 preview.",
+        )
+
+
+class EC2BulkActionExecuteRequest(BaseModel):
+    action: str
+    region: Optional[str] = None
+    all_regions: bool = False
+    confirmed: bool = False
+    all_regions_confirmed: bool = False
+    target_instance_ids: Optional[List[str]] = None
+    preview_token: Optional[str] = None
+
+
+@router.post("/aws/ec2/{account_id}/bulk-action")
+def execute_ec2_bulk_action_route(
+    account_id: str,
+    payload: EC2BulkActionExecuteRequest,
+    request: Request = None,
+    current_user=Depends(verify_token),
+):
+    """
+    Safely execute bulk Start or Stop on authorized EC2 instances.
+
+    Enforces:
+    - Authentication and organization tenant isolation
+    - Owner and Admin role RBAC
+    - Explicit confirmation (and all-regions confirmation if applicable)
+    - EC2 remediation governance check
+    - Duplicate request concurrency locking
+    - Bounded concurrency with per-instance result handling
+    - Comprehensive audit logging
+    """
+    request_id = ""
+    if request:
+        request_id = (
+            request.headers.get("x-request-id")
+            or request.headers.get("x-correlation-id")
+            or getattr(request.state, "request_id", "")
+            or ""
+        )
+
+    ctx = _coerce_cloud_tenant_context(current_user)
+
+    try:
+        return execute_bulk_ec2_action(
+            account_id=account_id,
+            action=payload.action,
+            region=payload.region,
+            all_regions=payload.all_regions,
+            confirmed=payload.confirmed,
+            all_regions_confirmed=payload.all_regions_confirmed,
+            target_instance_ids=payload.target_instance_ids,
+            preview_token=payload.preview_token,
+            user_id=ctx.user_id,
+            organization_id=ctx.organization_id,
+            role=ctx.role,
+            request_id=request_id or None,
+        )
+    except EC2ControlExecutionError as err:
+        logger.warning(
+            "[REQ:%s] EC2 bulk execution error [%s - %s]: %s (user_id=%s, org_id=%s)",
+            request_id or "N/A",
+            err.status_code,
+            err.code,
+            err.public_message,
+            ctx.user_id,
+            ctx.organization_id,
+        )
+        raise HTTPException(
+            status_code=err.status_code,
+            detail=err.public_message,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(
+            "[REQ:%s] Unexpected error in EC2 bulk execution: %s",
+            request_id or "N/A",
+            exc,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="An unexpected error occurred while executing the bulk EC2 action.",
         )
 
 

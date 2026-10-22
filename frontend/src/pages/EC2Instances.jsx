@@ -20,11 +20,15 @@ import {
   RotateCw,
   X,
   Lock,
+  Globe,
 } from "lucide-react";
 import {
   getAWSAccounts,
   getEC2Instances,
+  getEC2Regions,
   controlEC2Instance,
+  previewBulkEC2Action,
+  executeBulkEC2Action,
 } from "../services/awsService";
 import "./EC2Instances.css";
 
@@ -53,6 +57,9 @@ export default function EC2Instances() {
   const [accounts, setAccounts] = useState([]);
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [selectedAccountId, setSelectedAccountId] = useState("");
+
+  // Regions state (dynamically fetched per customer account with standard fallback)
+  const [availableRegions, setAvailableRegions] = useState(STANDARD_AWS_REGIONS);
 
   // Inventory state
   const [selectedRegion, setSelectedRegion] = useState("us-east-1");
@@ -84,6 +91,20 @@ export default function EC2Instances() {
   const [actionConfirmed, setActionConfirmed] = useState(false);
   const [actionExecuting, setActionExecuting] = useState(false);
   const [actionFeedback, setActionFeedback] = useState(null); // { type: 'success'|'error', message: '' }
+
+  // Bulk Action Modal state (Start All / Stop All)
+  const [bulkModal, setBulkModal] = useState({
+    isOpen: false,
+    action: null, // "start" | "stop"
+    allRegions: false,
+    previewLoading: false,
+    previewData: null,
+    previewError: null,
+    executing: false,
+    confirmed: false,
+    allRegionsConfirmed: false,
+    executionResult: null,
+  });
 
   // Double-invocation & duplicate click prevention ref
   const isExecutingRef = useRef(false);
@@ -153,6 +174,39 @@ export default function EC2Instances() {
     );
   }, [accounts, selectedAccountId]);
 
+  // Load available / enabled AWS regions for selected account dynamically
+  useEffect(() => {
+    let isCancelled = false;
+
+    async function loadAccountRegions() {
+      if (!selectedAccountId) return;
+      try {
+        const data = await getEC2Regions(selectedAccountId);
+        if (isCancelled) return;
+        if (Array.isArray(data?.regions) && data.regions.length > 0) {
+          const formatted = [
+            { id: "all", name: "All Regions (Multi-Region Discovery)" },
+            ...data.regions.map((r) => ({
+              id: r.id,
+              name: r.name || r.id,
+            })),
+          ];
+          setAvailableRegions(formatted);
+        }
+      } catch {
+        // Fallback to standard maintained regions if discovery is unavailable or unpermitted
+        if (!isCancelled) {
+          setAvailableRegions(STANDARD_AWS_REGIONS);
+        }
+      }
+    }
+
+    loadAccountRegions();
+    return () => {
+      isCancelled = true;
+    };
+  }, [selectedAccountId]);
+
   // ============================================================
   // FETCH EC2 INVENTORY (RACE-CONDITION SAFE)
   // ============================================================
@@ -199,7 +253,7 @@ export default function EC2Instances() {
         }
 
         const status = err?.response?.status;
-        const detail = err?.response?.data?.detail;
+        const detail = err?.response?.data?.message || err?.response?.data?.detail;
 
         if (status === 403) {
           setError(
@@ -408,6 +462,7 @@ export default function EC2Instances() {
       fetchInventory(currentToken);
     } catch (err) {
       const detail =
+        err?.response?.data?.message ||
         err?.response?.data?.detail ||
         err?.message ||
         `Failed to execute ${action} on instance ${inst.instance_id}.`;
@@ -419,6 +474,145 @@ export default function EC2Instances() {
     } finally {
       isExecutingRef.current = false;
       setActionExecuting(false);
+    }
+  };
+
+  // ============================================================
+  // BULK ACTIONS: PREVIEW & EXECUTION HANDLERS
+  // ============================================================
+  const loadBulkPreview = async (action, allRegionsFlag) => {
+    try {
+      setBulkModal((prev) => ({
+        ...prev,
+        previewLoading: true,
+        previewError: null,
+        confirmed: false,
+        allRegionsConfirmed: false,
+      }));
+      const data = await previewBulkEC2Action(selectedAccountId, {
+        action,
+        region: selectedRegion,
+        all_regions: allRegionsFlag,
+      });
+      setBulkModal((prev) => ({
+        ...prev,
+        previewLoading: false,
+        previewData: data,
+        previewError: null,
+      }));
+    } catch (err) {
+      const detail =
+        err?.response?.data?.message ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        "Failed to load bulk action preview.";
+      setBulkModal((prev) => ({
+        ...prev,
+        previewLoading: false,
+        previewError: detail,
+      }));
+    }
+  };
+
+  const handleOpenBulkModal = async (action) => {
+    if (actionExecuting || bulkModal.executing || isExecutingRef.current || !selectedAccountId) return;
+    const initialAllRegions = selectedRegion === "all";
+    setBulkModal({
+      isOpen: true,
+      action,
+      allRegions: initialAllRegions,
+      previewLoading: true,
+      previewData: null,
+      previewError: null,
+      executing: false,
+      confirmed: false,
+      allRegionsConfirmed: false,
+      executionResult: null,
+    });
+    await loadBulkPreview(action, initialAllRegions);
+  };
+
+  const handleToggleAllRegions = async (e) => {
+    const checked = e.target.checked;
+    setBulkModal((prev) => ({
+      ...prev,
+      allRegions: checked,
+      allRegionsConfirmed: false,
+      confirmed: false,
+    }));
+    await loadBulkPreview(bulkModal.action, checked);
+  };
+
+  const closeBulkModal = () => {
+    if (bulkModal.executing) return;
+    setBulkModal({
+      isOpen: false,
+      action: null,
+      allRegions: false,
+      previewLoading: false,
+      previewData: null,
+      previewError: null,
+      executing: false,
+      confirmed: false,
+      allRegionsConfirmed: false,
+      executionResult: null,
+    });
+  };
+
+  const handleExecuteBulkAction = async () => {
+    if (
+      !bulkModal.action ||
+      !bulkModal.confirmed ||
+      (bulkModal.allRegions && !bulkModal.allRegionsConfirmed) ||
+      bulkModal.executing ||
+      !bulkModal.previewData ||
+      bulkModal.previewData.target_count === 0
+    ) {
+      return;
+    }
+
+    setBulkModal((prev) => ({ ...prev, executing: true }));
+
+    try {
+      const targetIds = bulkModal.previewData.targets.map((t) => t.instance_id);
+      const res = await executeBulkEC2Action(selectedAccountId, {
+        action: bulkModal.action,
+        region: selectedRegion,
+        all_regions: bulkModal.allRegions,
+        confirmed: true,
+        all_regions_confirmed: bulkModal.allRegionsConfirmed,
+        target_instance_ids: targetIds,
+        preview_token: bulkModal.previewData.preview_token,
+      });
+
+      setBulkModal((prev) => ({
+        ...prev,
+        executing: false,
+        executionResult: res,
+      }));
+
+      setActionFeedback({
+        type: res.status === "failed" ? "error" : "success",
+        message:
+          res.message ||
+          `Bulk ${bulkModal.action.toUpperCase()} completed: ${res.succeeded_count} succeeded, ${res.failed_count} failed.`,
+      });
+
+      // Reset poll counter so bounded read-only refresh monitors state until terminal
+      transitionalPollCountRef.current = 0;
+      setPollAttempt(0);
+      fetchInventory(currentToken);
+    } catch (err) {
+      const detail =
+        err?.response?.data?.message ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        `Bulk execution failed for ${bulkModal.action}.`;
+      setBulkModal((prev) => ({
+        ...prev,
+        executing: false,
+        previewError: detail,
+      }));
     }
   };
 
@@ -524,6 +718,30 @@ export default function EC2Instances() {
 
           <button
             type="button"
+            className="ec2-bulk-btn bulk-start-btn"
+            onClick={() => handleOpenBulkModal("start")}
+            disabled={loading || accountsLoading || !selectedAccountId || actionExecuting || bulkModal.isOpen}
+            title={`Preview and start all stopped EC2 instances in ${selectedRegion === "all" ? "all regions" : selectedRegion}`}
+          >
+            <Play size={13} fill="currentColor" />
+            <span>Start All Stopped</span>
+            {stats.stopped > 0 && <span className="bulk-badge-count count-stopped">{stats.stopped}</span>}
+          </button>
+
+          <button
+            type="button"
+            className="ec2-bulk-btn bulk-stop-btn"
+            onClick={() => handleOpenBulkModal("stop")}
+            disabled={loading || accountsLoading || !selectedAccountId || actionExecuting || bulkModal.isOpen}
+            title={`Preview and stop all running EC2 instances in ${selectedRegion === "all" ? "all regions" : selectedRegion}`}
+          >
+            <Square size={13} fill="currentColor" />
+            <span>Stop All Running</span>
+            {stats.running > 0 && <span className="bulk-badge-count count-running">{stats.running}</span>}
+          </button>
+
+          <button
+            type="button"
             className="ec2-refresh-btn"
             onClick={() => fetchInventory(currentToken)}
             disabled={loading || accountsLoading || !selectedAccountId}
@@ -579,7 +797,7 @@ export default function EC2Instances() {
               disabled={loading || !selectedAccountId}
               className="ec2-select"
             >
-              {STANDARD_AWS_REGIONS.map((r) => (
+              {availableRegions.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name}
                 </option>
@@ -1179,6 +1397,379 @@ export default function EC2Instances() {
                   </span>
                 )}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* BULK ACTION PREVIEW & EXECUTION MODAL                    */}
+      {/* ======================================================== */}
+      {bulkModal.isOpen && (
+        <div className="ec2-modal-backdrop" onClick={closeBulkModal}>
+          <div
+            className="ec2-modal-card bulk-modal-card"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bulk-modal-title"
+          >
+            <div className="ec2-modal-header">
+              <div className="modal-title-wrap">
+                <span className={`modal-badge ${bulkModal.action === "start" ? "badge-running" : "badge-stopped"}`}>
+                  {bulkModal.action === "start" ? <Play size={13} fill="currentColor" /> : <Square size={13} fill="currentColor" />}
+                  <span>{bulkModal.action?.toUpperCase()} ALL INSTANCES</span>
+                </span>
+                <h3 id="bulk-modal-title">
+                  {bulkModal.action === "start" ? "Start All Stopped EC2 Instances" : "Stop All Running EC2 Instances"}
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={closeBulkModal}
+                disabled={bulkModal.executing}
+                aria-label="Close modal"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="ec2-modal-body bulk-modal-body">
+              {/* Scope & Mode Bar */}
+              <div className="bulk-scope-bar">
+                <div className="scope-item">
+                  <span className="scope-label">Account:</span>
+                  <strong>{currentAccount?.account_name || selectedAccountId}</strong>
+                  <span className="scope-sub">({currentAccount?.aws_account_id || selectedAccountId})</span>
+                </div>
+                <div className="scope-item">
+                  <span className="scope-label">Target Region:</span>
+                  <strong>
+                    {bulkModal.allRegions
+                      ? "All Discovered Regions (Multi-Region)"
+                      : selectedRegion === "all"
+                      ? "All Discovered Regions"
+                      : selectedRegion}
+                  </strong>
+                </div>
+                <div className="scope-toggle-item">
+                  <label className="all-regions-toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={bulkModal.allRegions}
+                      onChange={handleToggleAllRegions}
+                      disabled={bulkModal.executing || !!bulkModal.executionResult}
+                    />
+                    <Globe size={13} />
+                    <span>All Regions Mode</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Inaccessible regions banner */}
+              {bulkModal.previewData?.inaccessible_regions?.length > 0 && (
+                <div className="bulk-warning-banner" role="alert">
+                  <AlertTriangle size={15} />
+                  <div>
+                    <strong>Inaccessible Regions Detected:</strong>{" "}
+                    {bulkModal.previewData.inaccessible_regions.map((r) => `${r.region} (${r.code})`).join(", ")}. These regions will be skipped.
+                  </div>
+                </div>
+              )}
+
+              {/* All Regions Multi-Region Notice */}
+              {bulkModal.allRegions && (
+                <div className="bulk-multi-region-banner" role="alert">
+                  <Globe size={15} />
+                  <div>
+                    <strong>Multi-Region Scope Enabled:</strong> This will discover and evaluate eligible instances across all enabled AWS regions in your account. A separate explicit confirmation is required before execution.
+                  </div>
+                </div>
+              )}
+
+              {/* Loading Preview */}
+              {bulkModal.previewLoading && (
+                <div className="bulk-loading-preview">
+                  <RefreshCw size={24} className="spin" />
+                  <p>Discovering instances and generating pre-state verification...</p>
+                </div>
+              )}
+
+              {/* Error Loading Preview */}
+              {bulkModal.previewError && (
+                <div className="ec2-error-banner" role="alert">
+                  <AlertTriangle size={18} />
+                  <div className="error-content">
+                    <h4>Preview Failed</h4>
+                    <p>{bulkModal.previewError}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="error-retry-btn"
+                    onClick={() => loadBulkPreview(bulkModal.action, bulkModal.allRegions)}
+                  >
+                    Retry Preview
+                  </button>
+                </div>
+              )}
+
+              {/* Preview Content */}
+              {!bulkModal.previewLoading && !bulkModal.previewError && !bulkModal.executionResult && bulkModal.previewData && (
+                <>
+                  {/* Summary Metric Chips */}
+                  <div className="bulk-preview-summary-grid">
+                    <div className="bulk-summary-chip target-chip">
+                      <span className="chip-label">Eligible Targets</span>
+                      <span className="chip-value">{bulkModal.previewData.target_count}</span>
+                    </div>
+                    <div className="bulk-summary-chip skipped-chip">
+                      <span className="chip-label">Skipped (Ineligible)</span>
+                      <span className="chip-value">{bulkModal.previewData.skipped_count}</span>
+                    </div>
+                    <div className="bulk-summary-chip limit-chip">
+                      <span className="chip-label">Batch Limit</span>
+                      <span className="chip-value">{bulkModal.previewData.batch_limit}</span>
+                    </div>
+                  </div>
+
+                  {bulkModal.previewData.batch_limit_exceeded && (
+                    <div className="bulk-warning-banner" role="note">
+                      <AlertTriangle size={14} />
+                      <span>
+                        Target count exceeded safe batch limit ({bulkModal.previewData.batch_limit}). Mutations will be bounded to the first {bulkModal.previewData.batch_limit} instances.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Targets Table / List */}
+                  <div className="bulk-section-header">
+                    <h4>Target Instances ({bulkModal.previewData.target_count})</h4>
+                    <span className="section-sub">
+                      These instances will be transitioned to {bulkModal.action === "start" ? "running" : "stopped"}.
+                    </span>
+                  </div>
+
+                  {bulkModal.previewData.target_count === 0 ? (
+                    <div className="bulk-empty-preview">
+                      <CheckCircle2 size={24} />
+                      <p>
+                        No eligible {bulkModal.action}able instances found in this scope. All instances are already in the target state or are in an ineligible/transitional state.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="bulk-table-container">
+                      <table className="bulk-preview-table">
+                        <thead>
+                          <tr>
+                            <th>Instance ID</th>
+                            <th>Name</th>
+                            <th>Region</th>
+                            <th>Current State</th>
+                            <th>Target State</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {bulkModal.previewData.targets.map((t) => (
+                            <tr key={`${t.region}-${t.instance_id}`}>
+                              <td><code>{t.instance_id}</code></td>
+                              <td><strong>{t.name}</strong></td>
+                              <td><span className="region-tag">{t.region}</span></td>
+                              <td>{renderStateBadge(t.current_state)}</td>
+                              <td>
+                                <span className={`ec2-state-badge ${bulkModal.action === "start" ? "badge-running" : "badge-stopped"}`}>
+                                  {bulkModal.action === "start" ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
+                                  <span>{bulkModal.action === "start" ? "RUNNING" : "STOPPED"}</span>
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {/* Skipped Table / List */}
+                  {bulkModal.previewData.skipped_count > 0 && (
+                    <details className="bulk-skipped-details">
+                      <summary>
+                        <span>Skipped Ineligible Instances ({bulkModal.previewData.skipped_count})</span>
+                      </summary>
+                      <div className="bulk-table-container" style={{ marginTop: "10px" }}>
+                        <table className="bulk-preview-table">
+                          <thead>
+                            <tr>
+                              <th>Instance ID</th>
+                              <th>Name</th>
+                              <th>Region</th>
+                              <th>Current State</th>
+                              <th>Reason Skipped</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {bulkModal.previewData.skipped.map((s, idx) => (
+                              <tr key={`${s.instance_id}-${idx}`}>
+                                <td><code>{s.instance_id}</code></td>
+                                <td>{s.name}</td>
+                                <td><span className="region-tag">{s.region}</span></td>
+                                <td>{renderStateBadge(s.current_state)}</td>
+                                <td className="skipped-reason-cell">{s.reason}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </details>
+                  )}
+
+                  {/* Confirmation Checks */}
+                  {bulkModal.previewData.target_count > 0 && (
+                    <div className="bulk-confirmations-box">
+                      {bulkModal.allRegions && (
+                        <label className="bulk-confirm-checkbox all-regions-confirm">
+                          <input
+                            type="checkbox"
+                            checked={bulkModal.allRegionsConfirmed}
+                            onChange={(e) =>
+                              setBulkModal((prev) => ({ ...prev, allRegionsConfirmed: e.target.checked }))
+                            }
+                            disabled={bulkModal.executing}
+                          />
+                          <span>
+                            <strong>Multi-Region Confirmation:</strong> I explicitly authorize mutating instances across all discovered regions in AWS account <code>{currentAccount?.aws_account_id || selectedAccountId}</code>.
+                          </span>
+                        </label>
+                      )}
+
+                      <label className="bulk-confirm-checkbox">
+                        <input
+                          type="checkbox"
+                          checked={bulkModal.confirmed}
+                          onChange={(e) =>
+                            setBulkModal((prev) => ({ ...prev, confirmed: e.target.checked }))
+                          }
+                          disabled={bulkModal.executing}
+                        />
+                        <span>
+                          I confirm that I want to <strong>{bulkModal.action?.toUpperCase()}</strong> these{" "}
+                          <strong>{bulkModal.previewData.target_count}</strong> instance(s). Bounded concurrency and per-instance state verification will be enforced.
+                        </span>
+                      </label>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* Execution Progress & Results Display */}
+              {bulkModal.executionResult && (
+                <div className="bulk-results-view">
+                  <div className={`bulk-result-banner banner-${bulkModal.executionResult.status}`}>
+                    {bulkModal.executionResult.status === "success" && <CheckCircle2 size={24} />}
+                    {bulkModal.executionResult.status === "partial_success" && <AlertTriangle size={24} />}
+                    {bulkModal.executionResult.status === "failed" && <AlertCircle size={24} />}
+                    <div>
+                      <h4>
+                        {bulkModal.executionResult.status === "success" && "Bulk Action Completed Successfully"}
+                        {bulkModal.executionResult.status === "partial_success" && "Bulk Action Completed with Partial Failures"}
+                        {bulkModal.executionResult.status === "failed" && "Bulk Action Failed"}
+                      </h4>
+                      <p>{bulkModal.executionResult.message}</p>
+                    </div>
+                  </div>
+
+                  <div className="bulk-results-breakdown">
+                    <div className="bulk-table-container">
+                      <table className="bulk-preview-table">
+                        <thead>
+                          <tr>
+                            <th>Instance ID</th>
+                            <th>Name</th>
+                            <th>Region</th>
+                            <th>Outcome</th>
+                            <th>State Transition</th>
+                            <th>Error Details</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {bulkModal.executionResult.results?.map((r) => (
+                            <tr key={`${r.region}-${r.instance_id}`}>
+                              <td><code>{r.instance_id}</code></td>
+                              <td><strong>{r.name}</strong></td>
+                              <td><span className="region-tag">{r.region}</span></td>
+                              <td>
+                                <span className={`result-pill pill-${r.status}`}>
+                                  {r.status.toUpperCase()}
+                                </span>
+                              </td>
+                              <td>
+                                {r.previous_state} → <strong>{r.current_state}</strong>
+                              </td>
+                              <td className="result-error-cell">{r.error || "None"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="ec2-modal-footer">
+              <button
+                type="button"
+                className="modal-btn-cancel"
+                onClick={closeBulkModal}
+                disabled={bulkModal.executing}
+              >
+                {bulkModal.executionResult ? "Close" : "Cancel"}
+              </button>
+
+              {!bulkModal.executionResult && (
+                <button
+                  type="button"
+                  className={`modal-btn-execute ${
+                    bulkModal.action === "start" ? "btn-modal-start" : "btn-modal-stop"
+                  }`}
+                  onClick={handleExecuteBulkAction}
+                  disabled={
+                    bulkModal.previewLoading ||
+                    !bulkModal.previewData ||
+                    bulkModal.previewData.target_count === 0 ||
+                    !bulkModal.confirmed ||
+                    (bulkModal.allRegions && !bulkModal.allRegionsConfirmed) ||
+                    bulkModal.executing
+                  }
+                >
+                  {bulkModal.executing ? (
+                    <>
+                      <RefreshCw size={14} className="spin" />
+                      <span>Executing with bounded concurrency...</span>
+                    </>
+                  ) : (
+                    <>
+                      {bulkModal.action === "start" ? <Play size={13} fill="currentColor" /> : <Square size={13} fill="currentColor" />}
+                      <span>
+                        {bulkModal.action === "start" ? "Start" : "Stop"}{" "}
+                        {bulkModal.previewData?.target_count ? `${bulkModal.previewData.target_count} Instances` : "Instances"}
+                      </span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {bulkModal.executionResult && (
+                <button
+                  type="button"
+                  className="modal-btn-execute btn-modal-done"
+                  onClick={() => {
+                    closeBulkModal();
+                    fetchInventory(currentToken);
+                  }}
+                >
+                  <span>Done & Refresh Inventory</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

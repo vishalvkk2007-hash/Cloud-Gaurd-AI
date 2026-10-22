@@ -332,7 +332,9 @@ def dashboard(
     # SECURITY LEVEL
     # ========================================================
 
-    if average_risk <= 20:
+    if latest_security_level and latest_security_level != "Unknown":
+        security_level = latest_security_level
+    elif average_risk <= 20:
         security_level = "Excellent"
     elif average_risk <= 40:
         security_level = "Good"

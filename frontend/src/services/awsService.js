@@ -112,6 +112,19 @@ export const getEC2Instances = async (accountId, params = {}) => {
 
 
 // ============================================================
+// GET EC2 SUPPORTED / DISCOVERED REGIONS (READ-ONLY)
+// ============================================================
+
+export const getEC2Regions = async (accountId) => {
+    const response = await api.get(
+        `/cloud/aws/ec2/${accountId}/regions`
+    );
+
+    return response.data;
+};
+
+
+// ============================================================
 // EC2 RESOURCE CONTROL ACTIONS (START / STOP / REBOOT)
 // ============================================================
 
@@ -126,6 +139,55 @@ export const controlEC2Instance = async (
             action,
             region,
             confirmed,
+        }
+    );
+
+    return response.data;
+};
+
+
+// ============================================================
+// EC2 BULK RESOURCE CONTROLS (START ALL / STOP ALL)
+// ============================================================
+
+export const previewBulkEC2Action = async (
+    accountId,
+    { action, region, all_regions = false }
+) => {
+    const response = await api.post(
+        `/cloud/aws/ec2/${accountId}/bulk-action/preview`,
+        {
+            action,
+            region,
+            all_regions,
+        }
+    );
+
+    return response.data;
+};
+
+export const executeBulkEC2Action = async (
+    accountId,
+    {
+        action,
+        region,
+        all_regions = false,
+        confirmed = true,
+        all_regions_confirmed = false,
+        target_instance_ids,
+        preview_token,
+    }
+) => {
+    const response = await api.post(
+        `/cloud/aws/ec2/${accountId}/bulk-action`,
+        {
+            action,
+            region,
+            all_regions,
+            confirmed,
+            all_regions_confirmed,
+            target_instance_ids,
+            preview_token,
         }
     );
 

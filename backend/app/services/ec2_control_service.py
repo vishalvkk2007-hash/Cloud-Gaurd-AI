@@ -5,9 +5,13 @@
 
 from __future__ import annotations
 
+import concurrent.futures
+import hashlib
 import logging
 import re
-from typing import Any, Dict, Optional
+import threading
+import time
+from typing import Any, Dict, List, Optional, Set
 
 from botocore.exceptions import BotoCoreError, ClientError
 
@@ -25,17 +29,43 @@ from app.models.aws_account import get_account
 from app.models import remediation_settings
 from app.services.audit_log_service import record_event
 from app.services.aws_connection import (
+    AWS_CONFIG,
     assume_aws_role,
     get_aws_clients,
     verify_aws_account,
 )
-from app.services.ec2_inventory_service import validate_aws_region
+from app.services.ec2_inventory_service import (
+    validate_aws_region,
+    fetch_ec2_instances_inventory,
+    discover_multi_region_ec2_inventory,
+)
 
 logger = logging.getLogger("cloudguardai.ec2_controls")
 
 INSTANCE_ID_PATTERN = re.compile(r"^i-[0-9a-fA-F]{8}(?:[0-9a-fA-F]{9})?$")
 ALLOWED_ACTIONS = {"start", "stop", "reboot"}
+ALLOWED_BULK_ACTIONS = {"start", "stop"}
 MUTATION_ALLOWED_ROLES = {"owner", "admin"}
+MAX_BULK_INSTANCES = 100
+MAX_BULK_WORKERS = 5
+
+_BULK_LOCKS: Dict[str, float] = {}
+_BULK_LOCKS_MUTEX = threading.Lock()
+
+
+def _acquire_bulk_lock(key: str, timeout_seconds: float = 60.0) -> bool:
+    with _BULK_LOCKS_MUTEX:
+        now = time.time()
+        last_acquired = _BULK_LOCKS.get(key)
+        if last_acquired and (now - last_acquired) < timeout_seconds:
+            return False
+        _BULK_LOCKS[key] = now
+        return True
+
+
+def _release_bulk_lock(key: str) -> None:
+    with _BULK_LOCKS_MUTEX:
+        _BULK_LOCKS.pop(key, None)
 
 
 class EC2ControlExecutionError(Exception):
@@ -639,3 +669,848 @@ def _record_failure(
         )
     except Exception as audit_err:
         logger.warning("Failed to record audit failure: %s", audit_err)
+
+
+# ============================================================
+# BULK EC2 LIFECYCLE CONTROLS (START ALL / STOP ALL)
+# ============================================================
+
+def preview_bulk_ec2_action(
+    *,
+    account_id: str,
+    action: str,
+    region: Optional[str] = None,
+    all_regions: bool = False,
+    user_id: str,
+    organization_id: str,
+    role: str = "viewer",
+    request_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Previews bulk Start or Stop actions on eligible EC2 instances.
+
+    Security & Quality Guarantees:
+    - Restricted to Owner and Admin roles (Viewers rejected 403)
+    - Validates action (only 'start' and 'stop'; termination is strictly excluded)
+    - Validates active organization membership and account ownership
+    - Validates remediation governance setting for EC2
+    - Performs STS AssumeRole and GetCallerIdentity verification
+    - Filters instances: skips those already in the desired state or ineligible
+    - Identifies inaccessible regions during multi-region discovery
+    - Never mutates AWS state (purely read-only)
+    """
+    clean_action = _safe_string(action).lower()
+    clean_account_id = _safe_string(account_id)
+    clean_role = _safe_string(role).lower() or "viewer"
+
+    if not clean_account_id:
+        raise EC2ControlExecutionError(
+            status_code=400,
+            code="INVALID_ACCOUNT_ID",
+            category="PARAMETER_VALIDATION",
+            message="account_id is required.",
+        )
+
+    if not clean_action or clean_action not in ALLOWED_BULK_ACTIONS:
+        raise EC2ControlExecutionError(
+            status_code=400,
+            code="INVALID_ACTION",
+            category="ACTION_VALIDATION",
+            message=f"Disallowed bulk action '{action}'. Only 'start' and 'stop' are permitted for bulk lifecycle controls.",
+        )
+
+    if clean_role not in MUTATION_ALLOWED_ROLES:
+        raise EC2ControlExecutionError(
+            status_code=403,
+            code="UNAUTHORIZED_ROLE",
+            category="AUTHORIZATION",
+            message="You must have an Admin or Owner role to perform EC2 resource controls.",
+            audit_recorded=False,
+        )
+
+    aws_account = get_account(clean_account_id, organization_id=organization_id)
+    if not aws_account:
+        raise EC2ControlExecutionError(
+            status_code=404,
+            code="ACCOUNT_NOT_FOUND",
+            category="TENANT_VALIDATION",
+            message="Connected AWS Account not found or belongs to another organization.",
+        )
+
+    account_status = _safe_string(aws_account.get("status")).lower()
+    if account_status != "connected":
+        raise EC2ControlExecutionError(
+            status_code=400,
+            code="ACCOUNT_NOT_CONNECTED",
+            category="ACCOUNT_VALIDATION",
+            message=f"AWS account is not connected (status: '{account_status or 'unknown'}'). Action rejected.",
+        )
+
+    if not remediation_settings.is_remediation_enabled(organization_id, clean_account_id, "ec2"):
+        raise EC2ControlExecutionError(
+            status_code=403,
+            code="REMEDIATION_SETTING_DISABLED",
+            category="AUTHORIZATION",
+            message="Remediation is disabled for EC2 for this account.",
+            audit_recorded=False,
+        )
+
+    role_arn = _safe_string(aws_account.get("role_arn"))
+    stored_aws_account_id = _safe_string(
+        aws_account.get("aws_account_id") or aws_account.get("account") or ""
+    )
+    external_id = _safe_string(aws_account.get("external_id")) or None
+
+    if not role_arn:
+        raise EC2ControlExecutionError(
+            status_code=400,
+            code="MISSING_ROLE_ARN",
+            category="ACCOUNT_CONFIGURATION",
+            message="AWS account is missing configured role_arn.",
+        )
+
+    is_all_regions = bool(all_regions or (_safe_string(region).lower() == "all" and all_regions))
+
+    if is_all_regions:
+        assume_region = "us-east-1"
+        target_region = "all"
+    else:
+        target_region = _safe_string(region) if region else _safe_string(aws_account.get("region") or "ap-south-1")
+        if not validate_aws_region(target_region):
+            target_region = "ap-south-1"
+        assume_region = target_region
+
+    assume_kwargs = {"region": assume_region}
+    if external_id:
+        assume_kwargs["external_id"] = external_id
+
+    try:
+        session = assume_aws_role(role_arn, **assume_kwargs)
+    except Exception as err:
+        logger.warning("EC2 bulk preview assume_role failed: %s", err)
+        raise EC2ControlExecutionError(
+            status_code=403,
+            code="ROLE_ASSUMPTION_FAILED",
+            category="AWS_AUTHENTICATION",
+            message="Failed to assume AWS role for the connected account. Verify IAM trust relationship.",
+        )
+
+    try:
+        verify_aws_account(session, stored_aws_account_id)
+    except PermissionError as perm_err:
+        raise EC2ControlExecutionError(
+            status_code=403,
+            code="ACCOUNT_IDENTITY_MISMATCH",
+            category="AWS_VERIFICATION",
+            message=str(perm_err),
+        )
+    except Exception:
+        raise EC2ControlExecutionError(
+            status_code=403,
+            code="ACCOUNT_VERIFICATION_FAILED",
+            category="AWS_VERIFICATION",
+            message="Unable to verify AWS account identity.",
+        )
+
+    instances: List[Dict[str, Any]] = []
+    regional_failures: List[Dict[str, Any]] = []
+
+    if is_all_regions:
+        try:
+            discovery_result = discover_multi_region_ec2_inventory(session=session)
+            instances = discovery_result.get("instances", [])
+            regional_failures = discovery_result.get("regional_failures", [])
+        except ClientError as client_err:
+            code = client_err.response.get("Error", {}).get("Code", "AWS_CLIENT_ERROR")
+            if code in ("AccessDenied", "UnauthorizedOperation"):
+                raise EC2ControlExecutionError(
+                    status_code=403,
+                    code="AWS_ACCESS_DENIED",
+                    category="AWS_PERMISSION",
+                    message="AWS AccessDenied: The IAM role lacks ec2:DescribeInstances permission across regions.",
+                )
+            raise EC2ControlExecutionError(
+                status_code=502,
+                code=code,
+                category="AWS_ERROR",
+                message=f"AWS EC2 multi-region discovery error ({code}).",
+            )
+        except Exception:
+            raise EC2ControlExecutionError(
+                status_code=502,
+                code="DISCOVERY_ERROR",
+                category="AWS_ERROR",
+                message="Failed to complete multi-region EC2 discovery.",
+            )
+    else:
+        clients = get_aws_clients(session)
+        if isinstance(clients, dict):
+            ec2_client = clients.get("ec2")
+        elif isinstance(clients, (list, tuple)) and len(clients) > 0:
+            ec2_client = clients[0]
+        else:
+            ec2_client = getattr(clients, "ec2", None) or clients
+
+        if not ec2_client:
+            raise EC2ControlExecutionError(
+                status_code=500,
+                code="CLIENT_INITIALIZATION_FAILED",
+                category="AWS_CLIENT",
+                message="Failed to initialize EC2 service client.",
+            )
+        try:
+            inv_res = fetch_ec2_instances_inventory(
+                ec2_client=ec2_client,
+                region=target_region,
+                all_pages=True,
+            )
+            instances = inv_res.get("instances", [])
+        except ClientError as client_err:
+            code = client_err.response.get("Error", {}).get("Code", "AWS_CLIENT_ERROR")
+            if code in ("AccessDenied", "UnauthorizedOperation"):
+                raise EC2ControlExecutionError(
+                    status_code=403,
+                    code="AWS_ACCESS_DENIED",
+                    category="AWS_PERMISSION",
+                    message=f"AWS AccessDenied: The IAM role lacks ec2:DescribeInstances permission in {target_region}.",
+                )
+            raise EC2ControlExecutionError(
+                status_code=502,
+                code=code,
+                category="AWS_ERROR",
+                message=f"AWS EC2 service error ({code}).",
+            )
+        except Exception:
+            raise EC2ControlExecutionError(
+                status_code=502,
+                code="INVENTORY_ERROR",
+                category="AWS_ERROR",
+                message=f"Failed to fetch EC2 instances in {target_region}.",
+            )
+
+    targets: List[Dict[str, Any]] = []
+    skipped: List[Dict[str, Any]] = []
+
+    for inst in instances:
+        iid = inst.get("instance_id") or ""
+        iname = inst.get("name") or iid
+        istate = str(inst.get("state") or "unknown").lower()
+        ireg = inst.get("region") or (target_region if not is_all_regions else "unknown")
+        itype = inst.get("instance_type") or "unknown"
+
+        if clean_action == "start":
+            if istate == "stopped":
+                targets.append({
+                    "instance_id": iid,
+                    "name": iname,
+                    "current_state": istate,
+                    "target_state": "running",
+                    "region": ireg,
+                    "instance_type": itype,
+                })
+            elif istate == "running":
+                skipped.append({
+                    "instance_id": iid,
+                    "name": iname,
+                    "current_state": istate,
+                    "region": ireg,
+                    "reason": "Already running",
+                })
+            elif istate in ("pending", "stopping"):
+                skipped.append({
+                    "instance_id": iid,
+                    "name": iname,
+                    "current_state": istate,
+                    "region": ireg,
+                    "reason": f"Instance is transitioning ({istate})",
+                })
+            elif istate == "terminated":
+                skipped.append({
+                    "instance_id": iid,
+                    "name": iname,
+                    "current_state": istate,
+                    "region": ireg,
+                    "reason": "Instance is terminated",
+                })
+            else:
+                skipped.append({
+                    "instance_id": iid,
+                    "name": iname,
+                    "current_state": istate,
+                    "region": ireg,
+                    "reason": f"Ineligible state ({istate})",
+                })
+
+        elif clean_action == "stop":
+            if istate == "running":
+                targets.append({
+                    "instance_id": iid,
+                    "name": iname,
+                    "current_state": istate,
+                    "target_state": "stopped",
+                    "region": ireg,
+                    "instance_type": itype,
+                })
+            elif istate == "stopped":
+                skipped.append({
+                    "instance_id": iid,
+                    "name": iname,
+                    "current_state": istate,
+                    "region": ireg,
+                    "reason": "Already stopped",
+                })
+            elif istate in ("pending", "stopping"):
+                skipped.append({
+                    "instance_id": iid,
+                    "name": iname,
+                    "current_state": istate,
+                    "region": ireg,
+                    "reason": f"Instance is transitioning ({istate})",
+                })
+            elif istate == "terminated":
+                skipped.append({
+                    "instance_id": iid,
+                    "name": iname,
+                    "current_state": istate,
+                    "region": ireg,
+                    "reason": "Instance is terminated",
+                })
+            else:
+                skipped.append({
+                    "instance_id": iid,
+                    "name": iname,
+                    "current_state": istate,
+                    "region": ireg,
+                    "reason": f"Ineligible state ({istate})",
+                })
+
+    batch_limit_exceeded = len(targets) > MAX_BULK_INSTANCES
+    if batch_limit_exceeded:
+        excess = targets[MAX_BULK_INSTANCES:]
+        targets = targets[:MAX_BULK_INSTANCES]
+        for ex in excess:
+            skipped.append({
+                "instance_id": ex["instance_id"],
+                "name": ex["name"],
+                "current_state": ex["current_state"],
+                "region": ex["region"],
+                "reason": f"Batch limit of {MAX_BULK_INSTANCES} instances reached",
+            })
+
+    token_raw = f"{organization_id}:{clean_account_id}:{clean_action}:{','.join(sorted(t['instance_id'] for t in targets))}"
+    preview_token = hashlib.sha256(token_raw.encode("utf-8")).hexdigest()[:24]
+
+    return {
+        "status": "success",
+        "action": clean_action,
+        "account_id": str(aws_account.get("_id", clean_account_id)),
+        "aws_account_id": stored_aws_account_id,
+        "account_name": aws_account.get("account_name"),
+        "regional_scope": "all" if is_all_regions else target_region,
+        "regions": [target_region] if not is_all_regions else sorted(list(set(t["region"] for t in targets + skipped))),
+        "all_regions": is_all_regions,
+        "target_count": len(targets),
+        "targets": targets,
+        "skipped_count": len(skipped),
+        "skipped": skipped,
+        "inaccessible_regions": regional_failures,
+        "preview_token": preview_token,
+        "batch_limit": MAX_BULK_INSTANCES,
+        "batch_limit_exceeded": batch_limit_exceeded,
+    }
+
+
+def execute_bulk_ec2_action(
+    *,
+    account_id: str,
+    action: str,
+    region: Optional[str] = None,
+    all_regions: bool = False,
+    confirmed: bool = False,
+    all_regions_confirmed: bool = False,
+    target_instance_ids: Optional[List[str]] = None,
+    preview_token: Optional[str] = None,
+    user_id: str,
+    organization_id: str,
+    role: str = "viewer",
+    request_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Safely executes bulk Start or Stop actions on authorized EC2 instances.
+
+    Security & Safety Controls:
+    1. Action validation: only 'start' and 'stop' allowed; termination is strictly excluded.
+    2. Confirmation required: fails with 400 if confirmed is not True.
+    3. Multi-region safeguard: requires separate explicit all_regions_confirmed if all_regions is True.
+    4. Strict Owner/Admin role authorization.
+    5. Tenant organization isolation.
+    6. Remediation governance check.
+    7. In-flight duplicate prevention lock.
+    8. STS AssumeRole and GetCallerIdentity verification.
+    9. Bounded concurrency (max 5 regional workers, chunks of 20 instances).
+    10. Per-instance state validation and error reporting (no blind retries).
+    11. Structured audit logging (EXECUTION_STARTED and COMPLETED/FAILED).
+    """
+    clean_action = _safe_string(action).lower()
+    clean_account_id = _safe_string(account_id)
+    clean_role = _safe_string(role).lower() or "viewer"
+
+    if not clean_account_id:
+        raise EC2ControlExecutionError(
+            status_code=400,
+            code="INVALID_ACCOUNT_ID",
+            category="PARAMETER_VALIDATION",
+            message="account_id is required.",
+        )
+
+    if not clean_action or clean_action not in ALLOWED_BULK_ACTIONS:
+        raise EC2ControlExecutionError(
+            status_code=400,
+            code="INVALID_ACTION",
+            category="ACTION_VALIDATION",
+            message=f"Disallowed bulk action '{action}'. Only 'start' and 'stop' are permitted for bulk lifecycle controls.",
+        )
+
+    if confirmed is not True:
+        raise EC2ControlExecutionError(
+            status_code=400,
+            code="CONFIRMATION_REQUIRED",
+            category="CONFIRMATION_VALIDATION",
+            message="Explicit confirmation is required to execute bulk EC2 actions.",
+        )
+
+    is_all_regions = bool(all_regions or (_safe_string(region).lower() == "all" and all_regions))
+    if is_all_regions and all_regions_confirmed is not True:
+        raise EC2ControlExecutionError(
+            status_code=400,
+            code="ALL_REGIONS_CONFIRMATION_REQUIRED",
+            category="CONFIRMATION_VALIDATION",
+            message="Explicit secondary confirmation is required to execute bulk EC2 actions across all regions.",
+        )
+
+    if clean_role not in MUTATION_ALLOWED_ROLES:
+        record_event(
+            user_id=user_id,
+            organization_id=organization_id,
+            request_id=request_id,
+            event_type=EVENT_REMEDIATION_AUTHORIZATION,
+            action=f"EC2_BULK_{clean_action.upper()}_INSTANCES",
+            result=RESULT_DENIED,
+            actor_type=ACTOR_USER,
+            service="EC2",
+            resource_type="EC2_INSTANCE",
+            account_id=clean_account_id,
+            message="Unauthorized role for bulk EC2 action.",
+        )
+        raise EC2ControlExecutionError(
+            status_code=403,
+            code="UNAUTHORIZED_ROLE",
+            category="AUTHORIZATION",
+            message="You must have an Admin or Owner role to perform EC2 resource controls.",
+            audit_recorded=True,
+        )
+
+    aws_account = get_account(clean_account_id, organization_id=organization_id)
+    if not aws_account:
+        raise EC2ControlExecutionError(
+            status_code=404,
+            code="ACCOUNT_NOT_FOUND",
+            category="TENANT_VALIDATION",
+            message="Connected AWS Account not found or belongs to another organization.",
+        )
+
+    account_status = _safe_string(aws_account.get("status")).lower()
+    if account_status != "connected":
+        raise EC2ControlExecutionError(
+            status_code=400,
+            code="ACCOUNT_NOT_CONNECTED",
+            category="ACCOUNT_VALIDATION",
+            message=f"AWS account is not connected (status: '{account_status or 'unknown'}'). Action rejected.",
+        )
+
+    if not remediation_settings.is_remediation_enabled(organization_id, clean_account_id, "ec2"):
+        record_event(
+            user_id=user_id,
+            organization_id=organization_id,
+            request_id=request_id,
+            event_type=EVENT_REMEDIATION_AUTHORIZATION,
+            action=f"EC2_BULK_{clean_action.upper()}_INSTANCES",
+            result=RESULT_DENIED,
+            actor_type=ACTOR_USER,
+            service="EC2",
+            resource_type="EC2_INSTANCE",
+            account_id=clean_account_id,
+            message="Remediation setting is disabled for EC2.",
+        )
+        raise EC2ControlExecutionError(
+            status_code=403,
+            code="REMEDIATION_SETTING_DISABLED",
+            category="AUTHORIZATION",
+            message="Remediation is disabled for EC2 for this account.",
+            audit_recorded=True,
+        )
+
+    lock_key = f"{organization_id}:{clean_account_id}:{clean_action}"
+    if not _acquire_bulk_lock(lock_key, timeout_seconds=60.0):
+        raise EC2ControlExecutionError(
+            status_code=409,
+            code="DUPLICATE_BULK_REQUEST",
+            category="CONCURRENCY_CONTROL",
+            message=f"A bulk EC2 {clean_action} operation is already in progress for this account. Please wait for it to complete.",
+        )
+
+    try:
+        role_arn = _safe_string(aws_account.get("role_arn"))
+        stored_aws_account_id = _safe_string(
+            aws_account.get("aws_account_id") or aws_account.get("account") or ""
+        )
+        external_id = _safe_string(aws_account.get("external_id")) or None
+
+        if not role_arn:
+            raise EC2ControlExecutionError(
+                status_code=400,
+                code="MISSING_ROLE_ARN",
+                category="ACCOUNT_CONFIGURATION",
+                message="AWS account is missing configured role_arn.",
+            )
+
+        if is_all_regions:
+            assume_region = "us-east-1"
+            target_region = "all"
+        else:
+            target_region = _safe_string(region) if region else _safe_string(aws_account.get("region") or "ap-south-1")
+            if not validate_aws_region(target_region):
+                target_region = "ap-south-1"
+            assume_region = target_region
+
+        assume_kwargs = {"region": assume_region}
+        if external_id:
+            assume_kwargs["external_id"] = external_id
+
+        try:
+            session = assume_aws_role(role_arn, **assume_kwargs)
+        except Exception as err:
+            logger.warning("EC2 bulk execute assume_role failed: %s", err)
+            raise EC2ControlExecutionError(
+                status_code=403,
+                code="ROLE_ASSUMPTION_FAILED",
+                category="AWS_AUTHENTICATION",
+                message="Failed to assume AWS role for the connected account. Verify IAM trust relationship.",
+            )
+
+        try:
+            verify_aws_account(session, stored_aws_account_id)
+        except PermissionError as perm_err:
+            raise EC2ControlExecutionError(
+                status_code=403,
+                code="ACCOUNT_IDENTITY_MISMATCH",
+                category="AWS_VERIFICATION",
+                message=str(perm_err),
+            )
+        except Exception:
+            raise EC2ControlExecutionError(
+                status_code=403,
+                code="ACCOUNT_VERIFICATION_FAILED",
+                category="AWS_VERIFICATION",
+                message="Unable to verify AWS account identity.",
+            )
+
+        # Audit Execution Started
+        record_event(
+            user_id=user_id,
+            organization_id=organization_id,
+            request_id=request_id,
+            event_type=EVENT_RESOURCE_CONTROL_EXECUTION_STARTED,
+            action=f"EC2_BULK_{clean_action.upper()}_INSTANCES",
+            actor_type=ACTOR_USER,
+            service="EC2",
+            resource_type="EC2_INSTANCE",
+            account_id=str(aws_account.get("_id", clean_account_id)),
+            aws_account_id=stored_aws_account_id,
+            metadata={
+                "action": clean_action,
+                "all_regions": is_all_regions,
+                "region": target_region,
+            },
+        )
+
+        # Discover inventory to verify pre-states
+        instances: List[Dict[str, Any]] = []
+        if is_all_regions:
+            try:
+                disc_res = discover_multi_region_ec2_inventory(session=session)
+                instances = disc_res.get("instances", [])
+            except Exception as disc_err:
+                logger.warning("Bulk discovery error: %s", disc_err)
+        else:
+            clients = get_aws_clients(session)
+            if isinstance(clients, dict):
+                ec2_client = clients.get("ec2")
+            elif isinstance(clients, (list, tuple)) and len(clients) > 0:
+                ec2_client = clients[0]
+            else:
+                ec2_client = getattr(clients, "ec2", None) or clients
+            if ec2_client:
+                try:
+                    inv_res = fetch_ec2_instances_inventory(ec2_client, region=target_region, all_pages=True)
+                    instances = inv_res.get("instances", [])
+                except Exception as inv_err:
+                    logger.warning("Bulk inventory error: %s", inv_err)
+
+        target_set: Optional[Set[str]] = set(target_instance_ids) if target_instance_ids is not None else None
+
+        eligible_targets: List[Dict[str, Any]] = []
+        skipped: List[Dict[str, Any]] = []
+
+        for inst in instances:
+            iid = inst.get("instance_id") or ""
+            iname = inst.get("name") or iid
+            istate = str(inst.get("state") or "unknown").lower()
+            ireg = inst.get("region") or (target_region if not is_all_regions else "unknown")
+
+            if target_set is not None and iid not in target_set:
+                continue
+
+            if clean_action == "start":
+                if istate == "stopped":
+                    eligible_targets.append({"instance_id": iid, "name": iname, "region": ireg, "state": istate})
+                else:
+                    skipped.append({
+                        "instance_id": iid,
+                        "name": iname,
+                        "region": ireg,
+                        "current_state": istate,
+                        "reason": "Already running" if istate == "running" else f"Ineligible state ({istate})",
+                    })
+            elif clean_action == "stop":
+                if istate == "running":
+                    eligible_targets.append({"instance_id": iid, "name": iname, "region": ireg, "state": istate})
+                else:
+                    skipped.append({
+                        "instance_id": iid,
+                        "name": iname,
+                        "region": ireg,
+                        "current_state": istate,
+                        "reason": "Already stopped" if istate == "stopped" else f"Ineligible state ({istate})",
+                    })
+
+        if len(eligible_targets) > MAX_BULK_INSTANCES:
+            eligible_targets = eligible_targets[:MAX_BULK_INSTANCES]
+
+        if not eligible_targets:
+            msg = f"No eligible {clean_action}able EC2 instances found."
+            record_event(
+                user_id=user_id,
+                organization_id=organization_id,
+                request_id=request_id,
+                event_type=EVENT_RESOURCE_CONTROL_COMPLETED,
+                action=f"EC2_BULK_{clean_action.upper()}_INSTANCES",
+                result=RESULT_SUCCESS,
+                actor_type=ACTOR_USER,
+                service="EC2",
+                resource_type="EC2_INSTANCE",
+                account_id=str(aws_account.get("_id", clean_account_id)),
+                aws_account_id=stored_aws_account_id,
+                message=msg,
+                metadata={
+                    "action": clean_action,
+                    "succeeded_count": 0,
+                    "failed_count": 0,
+                    "skipped_count": len(skipped),
+                },
+            )
+            return {
+                "status": "success",
+                "action": clean_action,
+                "account_id": str(aws_account.get("_id", clean_account_id)),
+                "aws_account_id": stored_aws_account_id,
+                "regional_scope": "all" if is_all_regions else target_region,
+                "all_regions": is_all_regions,
+                "target_count": 0,
+                "total_targeted": 0,
+                "success_count": 0,
+                "succeeded_count": 0,
+                "failure_count": 0,
+                "failed_count": 0,
+                "skipped_count": len(skipped),
+                "results": [],
+                "skipped": skipped,
+                "message": msg,
+            }
+
+        # Group by region
+        by_region: Dict[str, List[Dict[str, Any]]] = {}
+        for t in eligible_targets:
+            reg = t["region"]
+            by_region.setdefault(reg, []).append(t)
+
+        results: List[Dict[str, Any]] = []
+
+        def _mutate_region(reg_name: str, inst_list: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            reg_results: List[Dict[str, Any]] = []
+            try:
+                reg_ec2 = session.client("ec2", region_name=reg_name, config=AWS_CONFIG)
+            except Exception as client_init_err:
+                for inst_item in inst_list:
+                    reg_results.append({
+                        "instance_id": inst_item["instance_id"],
+                        "name": inst_item["name"],
+                        "region": reg_name,
+                        "status": "failed",
+                        "previous_state": inst_item["state"],
+                        "current_state": inst_item["state"],
+                        "error": f"Failed to initialize EC2 client for region {reg_name}: {str(client_init_err)}",
+                    })
+                return reg_results
+
+            chunk_size = 20
+            for i in range(0, len(inst_list), chunk_size):
+                chunk = inst_list[i : i + chunk_size]
+                chunk_ids = [c["instance_id"] for c in chunk]
+                try:
+                    if clean_action == "start":
+                        resp = reg_ec2.start_instances(InstanceIds=chunk_ids)
+                        state_map = {
+                            s.get("InstanceId"): s.get("CurrentState", {}).get("Name", "pending")
+                            for s in resp.get("StartingInstances", [])
+                        }
+                    else:
+                        resp = reg_ec2.stop_instances(InstanceIds=chunk_ids)
+                        state_map = {
+                            s.get("InstanceId"): s.get("CurrentState", {}).get("Name", "stopping")
+                            for s in resp.get("StoppingInstances", [])
+                        }
+
+                    for c in chunk:
+                        new_st = state_map.get(
+                            c["instance_id"], "pending" if clean_action == "start" else "stopping"
+                        )
+                        reg_results.append({
+                            "instance_id": c["instance_id"],
+                            "name": c["name"],
+                            "region": reg_name,
+                            "status": "success",
+                            "previous_state": c["state"],
+                            "current_state": new_st,
+                            "error": None,
+                        })
+                except ClientError as ce:
+                    code = ce.response.get("Error", {}).get("Code", "AWS_CLIENT_ERROR")
+                    if code in ("AccessDenied", "UnauthorizedOperation"):
+                        err_msg = f"AWS AccessDenied: The IAM role lacks ec2:{clean_action.capitalize()}Instances permission in {reg_name}."
+                    elif code in ("RequestLimitExceeded", "Throttling"):
+                        err_msg = f"AWS EC2 request rate limit exceeded in {reg_name}."
+                    else:
+                        err_msg = f"AWS EC2 error in {reg_name}: {code}"
+
+                    for c in chunk:
+                        reg_results.append({
+                            "instance_id": c["instance_id"],
+                            "name": c["name"],
+                            "region": reg_name,
+                            "status": "failed",
+                            "previous_state": c["state"],
+                            "current_state": c["state"],
+                            "error": err_msg,
+                        })
+                except BotoCoreError as be:
+                    is_timeout = "timeout" in type(be).__name__.lower() or "timeout" in str(be).lower()
+                    err_msg = f"AWS EC2 service timed out in {reg_name}." if is_timeout else f"Network failure communicating with AWS in {reg_name}."
+                    for c in chunk:
+                        reg_results.append({
+                            "instance_id": c["instance_id"],
+                            "name": c["name"],
+                            "region": reg_name,
+                            "status": "failed",
+                            "previous_state": c["state"],
+                            "current_state": c["state"],
+                            "error": err_msg,
+                        })
+                except Exception as ex:
+                    for c in chunk:
+                        reg_results.append({
+                            "instance_id": c["instance_id"],
+                            "name": c["name"],
+                            "region": reg_name,
+                            "status": "failed",
+                            "previous_state": c["state"],
+                            "current_state": c["state"],
+                            "error": f"Unexpected execution error: {str(ex)}",
+                        })
+
+            return reg_results
+
+        max_workers = min(MAX_BULK_WORKERS, max(1, len(by_region)))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+            future_to_reg = {
+                executor.submit(_mutate_region, reg, inst_list): reg
+                for reg, inst_list in by_region.items()
+            }
+            for fut in concurrent.futures.as_completed(future_to_reg):
+                try:
+                    reg_out = fut.result()
+                    results.extend(reg_out)
+                except Exception as exc:
+                    reg = future_to_reg[fut]
+                    logger.error("Unexpected thread error in region %s: %s", reg, exc)
+
+        succeeded_count = sum(1 for r in results if r["status"] == "success")
+        failed_count = sum(1 for r in results if r["status"] == "failed")
+
+        if failed_count == 0:
+            final_status = "success"
+            audit_result = RESULT_SUCCESS
+        elif succeeded_count > 0:
+            final_status = "partial_success"
+            audit_result = RESULT_SUCCESS
+        else:
+            final_status = "failed"
+            audit_result = RESULT_FAILURE
+
+        event_type = EVENT_RESOURCE_CONTROL_COMPLETED if succeeded_count > 0 else EVENT_RESOURCE_CONTROL_FAILED
+        summary_msg = f"Bulk {clean_action} completed: {succeeded_count} succeeded, {failed_count} failed, {len(skipped)} skipped."
+
+        record_event(
+            user_id=user_id,
+            organization_id=organization_id,
+            request_id=request_id,
+            event_type=event_type,
+            action=f"EC2_BULK_{clean_action.upper()}_INSTANCES",
+            result=audit_result,
+            actor_type=ACTOR_USER,
+            service="EC2",
+            resource_type="EC2_INSTANCE",
+            account_id=str(aws_account.get("_id", clean_account_id)),
+            aws_account_id=stored_aws_account_id,
+            message=summary_msg,
+            metadata={
+                "action": clean_action,
+                "all_regions": is_all_regions,
+                "region": target_region,
+                "total_targeted": len(eligible_targets),
+                "succeeded_count": succeeded_count,
+                "failed_count": failed_count,
+                "skipped_count": len(skipped),
+            },
+        )
+
+        return {
+            "status": final_status,
+            "action": clean_action,
+            "account_id": str(aws_account.get("_id", clean_account_id)),
+            "aws_account_id": stored_aws_account_id,
+            "regional_scope": "all" if is_all_regions else target_region,
+            "all_regions": is_all_regions,
+            "target_count": len(eligible_targets),
+            "total_targeted": len(eligible_targets),
+            "success_count": succeeded_count,
+            "succeeded_count": succeeded_count,
+            "failure_count": failed_count,
+            "failed_count": failed_count,
+            "skipped_count": len(skipped),
+            "results": results,
+            "skipped": skipped,
+            "message": summary_msg,
+        }
+    finally:
+        _release_bulk_lock(lock_key)

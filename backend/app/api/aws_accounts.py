@@ -1,6 +1,7 @@
 import os
+import re
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, HTTPException, Depends, Request, Query
 
 from app.models.aws_account import (
     create_aws_account,
@@ -69,17 +70,20 @@ def get_active_membership(current_user):
 
 @router.get("/setup-intent")
 def get_aws_setup_intent(
+    aws_account_id: Optional[str] = Query(None, description="Optional 12-digit AWS Account ID to customize permissions policy template"),
     current_user=Depends(verify_token)
 ):
     """
     Return a cryptographically secure, unpredictable ExternalId bound strictly
-    to the caller's active organization, along with the required IAM trust policy template.
+    to the caller's active organization, along with the required IAM trust policy template
+    and least-privilege permissions policy template.
 
     Security guarantees:
     - Enforces active organization membership
     - Restricted to Owner and Admin roles (Viewers/Analysts rejected 403)
     - ExternalId cannot be forged or cross-used across tenants
     - ExternalId is never exposed on unauthenticated/public endpoints or logs
+    - Validates aws_account_id if provided (12 digits), defaulting to placeholder <CUSTOMER_ACCOUNT_ID>
     """
     membership = get_active_membership(current_user)
     role = membership.get("role", "viewer")
@@ -91,6 +95,17 @@ def get_aws_setup_intent(
 
     organization_id = str(membership["organization_id"])
     external_id = generate_external_id(organization_id)
+
+    target_account = "<CUSTOMER_ACCOUNT_ID>"
+    if aws_account_id is not None:
+        clean_acc = str(aws_account_id).strip()
+        if clean_acc:
+            if not re.match(r"^\d{12}$", clean_acc):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Invalid AWS account ID. Must be a 12-digit numeric string."
+                )
+            target_account = clean_acc
 
     cloudguard_account_id = os.getenv("CLOUDGUAARDAI_AWS_ACCOUNT_ID", "123456789012")
 
@@ -115,10 +130,35 @@ def get_aws_setup_intent(
                 }
             ]
         },
+        "permissions_policy_template": {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Sid": "CloudGuardAIEC2InventoryAndDiscovery",
+                    "Effect": "Allow",
+                    "Action": [
+                        "ec2:DescribeInstances",
+                        "ec2:DescribeRegions"
+                    ],
+                    "Resource": "*"
+                },
+                {
+                    "Sid": "CloudGuardAIEC2LifecycleControls",
+                    "Effect": "Allow",
+                    "Action": [
+                        "ec2:StartInstances",
+                        "ec2:StopInstances",
+                        "ec2:RebootInstances"
+                    ],
+                    "Resource": f"arn:aws:ec2:*:{target_account}:instance/*"
+                }
+            ]
+        },
         "instructions": {
-            "step_1": "Create an IAM Role in your AWS account with CloudGuardAI read-only permissions.",
+            "step_1": f"Create an IAM Role in your AWS account ({target_account}) with the CloudGuardAI permissions policy template (read-only inventory + optional lifecycle controls).",
             "step_2": "In the IAM Role Trust Policy, require sts:AssumeRole with the ExternalId condition below.",
-            "step_3": "Register the role ARN and AWS Account ID in CloudGuardAI, then execute test-connection."
+            "step_3": "Register the role ARN and AWS Account ID in CloudGuardAI, then execute test-connection.",
+            "step_4": "Enable EC2 Remediation in CloudGuardAI Settings if lifecycle mutations (Start/Stop/Reboot) are desired."
         }
     }
 
