@@ -101,28 +101,35 @@ def _resource_candidates(resource_id: Any) -> Set[str]:
 
     Examples:
       SECURITY_GROUP:sg-123 -> SECURITY_GROUP:sg-123, sg-123
-      arn:aws:...            -> full ARN
+      arn:aws:...            -> full ARN, resource suffix
     """
     raw = _text(resource_id)
     if not raw:
         return set()
 
-    candidates = {raw}
+    candidates = {raw, raw.lower(), raw.upper()}
 
-    # Graph node IDs commonly use TYPE:IDENTIFIER, and the scan-level
-    # graph may use TYPE:AWS_ACCOUNT_ID:RESOURCE_ID. Add every useful
-    # suffix so correlation can safely match the stable AWS resource ID.
+    # Graph node IDs commonly use TYPE:IDENTIFIER or TYPE:ACCOUNT:IDENTIFIER
     if ":" in raw:
         parts = [part for part in raw.split(":") if part]
         if len(parts) >= 2:
-            candidates.add(":".join(parts[1:]))
-            candidates.add(parts[-1])
+            suffix_join = ":".join(parts[1:])
+            candidates.update({suffix_join, suffix_join.lower(), suffix_join.upper()})
+            last_part = parts[-1]
+            candidates.update({last_part, last_part.lower(), last_part.upper()})
 
-    # Some graph builders may use slash-delimited resource IDs.
+    # Slash-delimited resource IDs or ARNs
     if "/" in raw:
         suffix = raw.rsplit("/", 1)[-1]
         if suffix:
-            candidates.add(suffix)
+            candidates.update({suffix, suffix.lower(), suffix.upper()})
+
+    # Standard AWS prefixes
+    if raw.startswith("arn:aws:"):
+        for token in (":instance/", ":security-group/", ":volume/", ":vpc/", ":subnet/"):
+            if token in raw:
+                canonical = raw.split(token)[-1]
+                candidates.update({canonical, canonical.lower(), canonical.upper()})
 
     return {item for item in candidates if item}
 
@@ -144,6 +151,13 @@ def _finding_matches_resource(
         finding.get("resource"),
         finding.get("arn"),
         finding.get("resource_arn"),
+        finding.get("security_group_id"),
+        finding.get("instance_id"),
+        finding.get("role_name"),
+        finding.get("role_arn"),
+        finding.get("policy_arn"),
+        finding.get("bucket_name"),
+        finding.get("resource_name"),
         graph.get("resource_id"),
         graph.get("node_id"),
         graph.get("related_resource_id"),
@@ -667,12 +681,81 @@ def correlate_resource(
         ),
     }
 
+    # Entry point analysis (e.g. PUBLIC_INTERNET)
+    is_entry_point = (
+        _upper(resource_id) in {"PUBLIC_INTERNET", "INTERNET"}
+        or any(n.get("type") == "INTERNET" for n in matched_nodes)
+        or any("PUBLIC_INTERNET" in _edge_endpoint_ids(e) for e in verified_related_edges)
+    )
+
+    exposed_resources: List[Dict[str, Any]] = []
+    downstream_findings_list: List[Dict[str, Any]] = []
+    if is_entry_point:
+        # Collect target node IDs of verified EXPOSES edges
+        target_ids = []
+        for edge in verified_related_edges:
+            rel = _upper(edge.get("relationship_type"))
+            if rel == "EXPOSES":
+                target = _text(edge.get("target"))
+                if target and target not in target_ids:
+                    target_ids.append(target)
+
+        node_map = {n.get("id"): n for n in nodes if isinstance(n, dict)}
+        all_tenant_findings = list(findings_collection.find(finding_query).sort("created_at", -1))
+
+        seen_downstream_finding_ids = set()
+        seen_target_res_ids = set()
+        for tid in target_ids:
+            target_node = node_map.get(tid, {})
+            raw_tid = tid.split(":")[-1] if ":" in tid else tid
+            canonical_res_id = target_node.get("resource_id") or raw_tid
+            if canonical_res_id in seen_target_res_ids:
+                continue
+            seen_target_res_ids.add(canonical_res_id)
+
+            target_matches = [
+                f for f in all_tenant_findings
+                if _finding_matches_resource(f, tid) or _finding_matches_resource(f, canonical_res_id)
+            ]
+            active_count = sum(1 for f in target_matches if _upper(f.get("status")) in ACTIVE_FINDING_STATUSES)
+            highest_sev = max(
+                (_upper(f.get("severity")) for f in target_matches if _upper(f.get("severity")) in severity_order),
+                key=lambda x: severity_order[x],
+                default="NONE",
+            )
+            exposed_resources.append({
+                "node_id": tid,
+                "resource_id": canonical_res_id,
+                "resource_name": target_node.get("resource_name") or target_node.get("name") or canonical_res_id,
+                "node_type": target_node.get("type") or "SECURITY_GROUP",
+                "finding_count": len(target_matches),
+                "active_findings": active_count,
+                "highest_severity": highest_sev,
+            })
+            for f in target_matches:
+                fid = _text(f.get("finding_id")) or str(f.get("_id"))
+                if fid not in seen_downstream_finding_ids:
+                    seen_downstream_finding_ids.add(fid)
+                    downstream_findings_list.append(f)
+
     return _serialize(
         {
             "status": "success",
             "engine_version": CORRELATION_ENGINE_VERSION,
             "account_id": account_id,
             "resource_id": resource_id,
+            "is_entry_point": is_entry_point,
+            "entry_point_type": "PUBLIC_INTERNET" if is_entry_point else None,
+            "exposed_resources": exposed_resources,
+            "downstream_finding_count": len(downstream_findings_list),
+            "downstream_findings_count": len(downstream_findings_list),
+            "downstream_findings": [_serialize_finding_summary(f) for f in downstream_findings_list[:50]],
+            "explanation": (
+                f"PUBLIC_INTERNET is an ingress entry point, not an internal AWS resource. "
+                f"It connects to {len(exposed_resources)} exposed AWS Security Groups with "
+                f"{len(downstream_findings_list)} correlated findings."
+                if is_entry_point else None
+            ),
             "resource": {
                 "matched": bool(matched_nodes),
                 "node_count": len(matched_nodes),
@@ -711,9 +794,11 @@ def correlate_resource(
             "correlation": {
                 "resource_found_in_graph": bool(matched_nodes),
                 "relationship_backed": bool(verified_related_edges),
-                "finding_backed": bool(finding_summaries),
+                "finding_backed": bool(finding_summaries or downstream_findings_list),
                 "remediation_backed": bool(remediation_summaries),
-                "needs_attention": bool(active_findings),
+                "needs_attention": bool(active_findings or any(r.get("active_findings", 0) > 0 for r in exposed_resources)),
+                "is_entry_point": is_entry_point,
+                "mode": "ENTRY_POINT" if is_entry_point else ("ACTIVE_FINDING" if findings else "GRAPH_ONLY"),
                 "remediation_available": bool(
                     active_remediations
                     or any(

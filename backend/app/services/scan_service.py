@@ -881,11 +881,23 @@ def statistics(
         "total_scans":
             total,
 
+        "latest_posture_score":
+            latest_risk_score,
+
+        "average_posture_score":
+            average,
+
         "latest_risk_score":
             latest_risk_score,
 
         "average_risk_score":
             average,
+
+        "latest_risk_points":
+            max(0.0, 100.0 - float(latest_risk_score)),
+
+        "average_risk_points":
+            max(0.0, 100.0 - float(average)),
 
         "security_level":
             latest_security_level,

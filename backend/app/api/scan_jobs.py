@@ -11,6 +11,10 @@ from app.services.scan_job_service import (
     create_scan_job,
     get_scan_job,
     get_scan_jobs,
+    get_scan_job_progress,
+    get_latest_scan_job_progress,
+    cancel_scan_job,
+    ScanLockPrerequisiteError,
 )
 from app.services.tenant_context import (
     TenantContext,
@@ -79,6 +83,12 @@ def create_job(
             "message": "Scan job created.",
             "job": job,
         }
+
+    except ScanLockPrerequisiteError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc),
+        )
 
     except ValueError as exc:
         raise HTTPException(
@@ -152,6 +162,58 @@ def list_jobs(
 
 
 # ============================================================
+# GET LATEST SCAN JOB PROGRESS
+# ============================================================
+
+@router.get("/latest/progress")
+def get_latest_job_progress(
+    account_id: Optional[str] = Query(
+        default=None,
+        description="Optional connected AWS account ID",
+    ),
+    context: TenantContext = Depends(
+        get_tenant_context
+    ),
+):
+    """
+    Get real-time scan job stage progress, resource counts, and telemetry
+    for the most recent scan job belonging to the authenticated organization.
+
+    Cross-tenant isolation:
+    Guaranteed by tenant context scoping. Never discloses another tenant's jobs.
+    """
+    try:
+        progress = get_latest_scan_job_progress(
+            organization_id=context.organization_id,
+            account_id=account_id,
+        )
+
+        if not progress:
+            return {
+                "status": "empty",
+                "message": "No scan jobs found for this organization.",
+                "progress": None,
+            }
+
+        return progress
+
+    except HTTPException:
+        raise
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        )
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to retrieve latest scan job progress.",
+        )
+
+
+# ============================================================
 # GET SINGLE SCAN JOB
 # ============================================================
 
@@ -199,4 +261,94 @@ def get_job(
         raise HTTPException(
             status_code=500,
             detail="Unable to retrieve scan job.",
+        )
+
+
+# ============================================================
+# GET SCAN JOB PROGRESS
+# ============================================================
+
+@router.get("/{job_id}/progress")
+def get_job_progress(
+    job_id: str,
+    context: TenantContext = Depends(
+        get_tenant_context
+    ),
+):
+    """
+    Get real-time scan job stage progress, resource counts, and telemetry.
+
+    Cross-tenant isolation:
+    Returns 404 Not Found if the job does not exist in the tenant,
+    never disclosing whether it exists in another organization.
+    """
+    try:
+        progress = get_scan_job_progress(
+            job_id=job_id,
+            organization_id=context.organization_id,
+        )
+
+        if not progress:
+            raise HTTPException(
+                status_code=404,
+                detail="Scan job not found.",
+            )
+
+        return progress
+
+    except HTTPException:
+        raise
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        )
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to retrieve scan job progress.",
+        )
+
+
+# ============================================================
+# CANCEL SCAN JOB
+# ============================================================
+
+@router.post("/{job_id}/cancel")
+def cancel_job(
+    job_id: str,
+    context: TenantContext = Depends(
+        require_analyst_or_above
+    ),
+):
+    """
+    Cancel an active queued or retrying scan job and release active job lease.
+    """
+    try:
+        job = cancel_scan_job(
+            job_id=job_id,
+            organization_id=context.organization_id,
+        )
+
+        if not job:
+            raise HTTPException(
+                status_code=404,
+                detail="Scan job not found or not in cancellable state (queued/retrying).",
+            )
+
+        return {
+            "status": "success",
+            "message": "Scan job cancelled.",
+            "job": job,
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to cancel scan job.",
         )

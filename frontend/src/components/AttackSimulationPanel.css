@@ -1,0 +1,693 @@
+/* ============================================================
+   CloudGuardAI - Attack Simulation & Safe Remediation Styling
+   Phase 10: Rich Modern Aesthetics
+   ============================================================ */
+
+.attack-simulation-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 1.75rem;
+  background: rgba(15, 23, 42, 0.7);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  border-radius: 12px;
+  color: #f1f5f9;
+  font-family: inherit;
+  margin-top: 1.5rem;
+}
+
+/* Header */
+.sim-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: 1.25rem;
+}
+
+.sim-badge-row {
+  display: flex;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.sim-engine-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #f59e0b;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 0.2rem 0.6rem;
+  border-radius: 9999px;
+  letter-spacing: 0.05em;
+}
+
+.sim-safety-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: rgba(86, 230, 181, 0.15);
+  border: 1px solid rgba(86, 230, 181, 0.35);
+  color: #56e6b5;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 0.2rem 0.6rem;
+  border-radius: 9999px;
+  letter-spacing: 0.05em;
+}
+
+.sim-header h2 {
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 0.25rem 0 0.5rem 0;
+}
+
+.sim-header p {
+  color: #94a3b8;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  max-width: 680px;
+  margin: 0;
+}
+
+/* Action Controls */
+.sim-action-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.sim-scenario-select {
+  background: rgba(30, 41, 59, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #f1f5f9;
+  border-radius: 6px;
+  padding: 0.55rem 0.85rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+  outline: none;
+}
+
+.sim-run-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  padding: 0.6rem 1.15rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.35);
+}
+
+.sim-run-button:hover:not(:disabled) {
+  background: linear-gradient(135deg, #0369a1 0%, #075985 100%);
+  transform: translateY(-1px);
+}
+
+.sim-run-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* KPI Grid */
+.sim-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 1rem;
+}
+
+.sim-kpi-card {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  background: rgba(30, 41, 59, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 1rem 1.15rem;
+}
+
+.sim-kpi-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sim-kpi-icon.orange {
+  background: rgba(245, 158, 11, 0.15);
+  color: #f59e0b;
+}
+
+.sim-kpi-icon.red {
+  background: rgba(239, 68, 68, 0.15);
+  color: #ef4444;
+}
+
+.sim-kpi-icon.blue {
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+}
+
+.sim-kpi-icon.green {
+  background: rgba(86, 230, 181, 0.15);
+  color: #56e6b5;
+}
+
+.sim-kpi-label {
+  display: block;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  color: #94a3b8;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.sim-kpi-value {
+  display: block;
+  font-size: 1.25rem;
+  color: #ffffff;
+  font-weight: 700;
+  margin-top: 0.2rem;
+}
+
+/* Zero Path Box */
+.sim-zero-path-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.25rem;
+  background: rgba(86, 230, 181, 0.08);
+  border: 1px solid rgba(86, 230, 181, 0.25);
+  border-radius: 8px;
+  padding: 1.25rem 1.5rem;
+}
+
+.sim-zero-path-box h3 {
+  margin: 0 0 0.4rem 0;
+  color: #56e6b5;
+  font-size: 1.1rem;
+}
+
+.sim-zero-path-box p {
+  margin: 0 0 0.6rem 0;
+  color: #cbd5e1;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.sim-zero-pill {
+  display: inline-block;
+  background: rgba(86, 230, 181, 0.15);
+  border: 1px solid rgba(86, 230, 181, 0.35);
+  color: #56e6b5;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.2rem 0.55rem;
+  border-radius: 4px;
+}
+
+/* Sections */
+.sim-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.sim-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.sim-section-header h3 {
+  margin: 0;
+  font-size: 1.15rem;
+  color: #ffffff;
+}
+
+.sim-section-sub {
+  color: #94a3b8;
+  font-size: 0.82rem;
+}
+
+/* Path Cards */
+.sim-path-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.sim-path-card {
+  background: rgba(30, 41, 59, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.sim-path-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.sim-path-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.sim-path-id {
+  font-weight: 700;
+  color: #38bdf8;
+  font-size: 0.88rem;
+}
+
+.sim-sev-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+
+.sim-sev-badge.critical {
+  background: rgba(239, 68, 68, 0.2);
+  color: #ef4444;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+}
+
+.sim-sev-badge.high {
+  background: rgba(245, 158, 11, 0.2);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.sim-score-badge {
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-size: 0.75rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+}
+
+.sim-conf-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: #56e6b5;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/* Step Sequence */
+.sim-step-sequence {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  background: rgba(15, 23, 42, 0.6);
+  padding: 0.65rem 0.85rem;
+  border-radius: 6px;
+}
+
+.sim-node-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.sim-node-idx {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(56, 189, 248, 0.2);
+  color: #38bdf8;
+  font-size: 0.68rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sim-node-name {
+  font-size: 0.82rem;
+  color: #e2e8f0;
+}
+
+.sim-arrow {
+  color: #64748b;
+  margin: 0 0.2rem;
+}
+
+/* Blast Box */
+.sim-blast-box {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.8rem;
+  color: #94a3b8;
+}
+
+.sim-blast-title {
+  font-weight: 600;
+}
+
+.sim-blast-tags {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.blast-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.blast-tag.compute {
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+}
+
+.blast-tag.db {
+  background: rgba(168, 85, 247, 0.15);
+  color: #c084fc;
+}
+
+.blast-tag.identity {
+  background: rgba(244, 63, 94, 0.15);
+  color: #fb7185;
+}
+
+/* Choke Points */
+.sim-generate-plan-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  padding: 0.55rem 1rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 4px 10px rgba(16, 185, 129, 0.3);
+}
+
+.sim-generate-plan-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #059669 0%, #047857 100%);
+}
+
+.choke-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1rem;
+}
+
+.choke-card {
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  border-radius: 8px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.choke-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.choke-id {
+  font-weight: 700;
+  color: #10b981;
+  font-size: 0.85rem;
+}
+
+.choke-pct-badge {
+  background: rgba(16, 185, 129, 0.15);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.choke-title {
+  margin: 0;
+  color: #ffffff;
+  font-size: 0.95rem;
+}
+
+.choke-rationale {
+  color: #94a3b8;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  margin: 0.2rem 0 0.5rem 0;
+}
+
+.choke-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.74rem;
+}
+
+.choke-action-pill {
+  color: #38bdf8;
+  font-weight: 600;
+}
+
+.impact-pill.low {
+  color: #56e6b5;
+}
+
+.impact-pill.medium {
+  color: #f59e0b;
+}
+
+/* Remediation Plan Container */
+.sim-plan-container {
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  border-radius: 10px;
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.plan-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: 1rem;
+}
+
+.plan-status-row {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+
+.plan-draft-badge {
+  background: rgba(56, 189, 248, 0.2);
+  color: #38bdf8;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+}
+
+.plan-gate-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  background: rgba(245, 158, 11, 0.2);
+  color: #f59e0b;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+}
+
+.plan-title {
+  margin: 0 0 0.4rem 0;
+  color: #ffffff;
+  font-size: 1.2rem;
+}
+
+.plan-disclaimer {
+  margin: 0;
+  color: #cbd5e1;
+  font-size: 0.82rem;
+  max-width: 650px;
+  line-height: 1.4;
+}
+
+.plan-stats {
+  display: flex;
+  gap: 1.5rem;
+  background: rgba(30, 41, 59, 0.7);
+  padding: 0.65rem 1rem;
+  border-radius: 8px;
+}
+
+.plan-stats div {
+  display: flex;
+  flex-direction: column;
+}
+
+.plan-stats span {
+  font-size: 0.72rem;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+
+.plan-stats strong {
+  font-size: 1.15rem;
+  color: #ffffff;
+}
+
+.plan-actions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.plan-action-item {
+  display: flex;
+  gap: 1rem;
+  background: rgba(30, 41, 59, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 1.15rem;
+}
+
+.plan-step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #0284c7;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.plan-action-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.plan-action-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.plan-action-top h4 {
+  margin: 0;
+  color: #ffffff;
+  font-size: 1rem;
+}
+
+.plan-approval-tag {
+  background: rgba(245, 158, 11, 0.15);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+}
+
+.plan-action-desc {
+  margin: 0;
+  color: #cbd5e1;
+  font-size: 0.85rem;
+}
+
+.plan-safeguards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.4rem;
+}
+
+.safeguard-box {
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 6px;
+  padding: 0.65rem 0.8rem;
+}
+
+.safeguard-box strong {
+  display: block;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  color: #94a3b8;
+  margin-bottom: 0.3rem;
+}
+
+.safeguard-box pre {
+  margin: 0;
+  font-family: inherit;
+  font-size: 0.78rem;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+  line-height: 1.35;
+}
+
+/* Spinner */
+.spin {
+  animation: simSpin 1s linear infinite;
+}
+
+@keyframes simSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}

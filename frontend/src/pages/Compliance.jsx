@@ -7,13 +7,17 @@ const FRAMEWORKS = {
   CIS_AWS_Benchmark: "CIS_AWS_Benchmark",
   NIST_CSF: "NIST_CSF",
   PCI_DSS: "PCI_DSS",
+  ISO_27001: "ISO_27001",
+  SOC_2: "SOC_2",
 };
 
 const FRAMEWORK_LABELS = {
   ALL: "All Frameworks",
-  CIS_AWS_Benchmark: "CIS AWS Benchmark",
-  NIST_CSF: "NIST CSF",
-  PCI_DSS: "PCI DSS",
+  CIS_AWS_Benchmark: "CIS AWS Benchmark v3.0.0",
+  NIST_CSF: "NIST CSF v2.0",
+  PCI_DSS: "PCI DSS v4.0.1",
+  ISO_27001: "ISO/IEC 27001:2022",
+  SOC_2: "SOC 2 Type II (TSC 2017/2022)",
 };
 
 const STATUS_CONFIG = {
@@ -28,6 +32,18 @@ const STATUS_CONFIG = {
   REVIEW: {
     label: "Review",
     className: "review",
+  },
+  NOT_APPLICABLE: {
+    label: "Not Applicable",
+    className: "not-applicable",
+  },
+  INSUFFICIENT_EVIDENCE: {
+    label: "Insufficient Evidence",
+    className: "insufficient-evidence",
+  },
+  NOT_ASSESSED: {
+    label: "Not Assessed",
+    className: "not-assessed",
   },
 };
 
@@ -48,6 +64,25 @@ function normalizeStatus(value) {
     status === "NON_COMPLIANT"
   ) {
     return "FAILED";
+  }
+
+  if (
+    status === "NOT_APPLICABLE" ||
+    status === "N/A"
+  ) {
+    return "NOT_APPLICABLE";
+  }
+
+  if (
+    status === "INSUFFICIENT_EVIDENCE"
+  ) {
+    return "INSUFFICIENT_EVIDENCE";
+  }
+
+  if (
+    status === "NOT_ASSESSED"
+  ) {
+    return "NOT_ASSESSED";
   }
 
   return "REVIEW";
@@ -81,6 +116,14 @@ function getStatusClass(status) {
 
   if (normalized === "NON_COMPLIANT") {
     return "non-compliant";
+  }
+
+  if (normalized === "NOT_APPLICABLE") {
+    return "not-applicable";
+  }
+
+  if (normalized === "INSUFFICIENT_EVIDENCE") {
+    return "insufficient-evidence";
   }
 
   return "not-assessed";
@@ -532,6 +575,14 @@ function Compliance() {
         compliance,
         FRAMEWORKS.PCI_DSS
       ),
+      normalizeFrameworkCard(
+        compliance,
+        FRAMEWORKS.ISO_27001
+      ),
+      normalizeFrameworkCard(
+        compliance,
+        FRAMEWORKS.SOC_2
+      ),
     ];
   }, [compliance]);
 
@@ -866,6 +917,15 @@ function Compliance() {
           </div>
         </div>
       </header>
+
+      <div className="compliance-disclaimer-banner">
+        <span className="compliance-disclaimer-badge">Compliance Assistance</span>
+        <span>
+          CloudGuardAI provides technical configuration assessment and crosswalk mapping assistance.
+          This does not constitute accredited third-party ISO/IEC 27001:2022 certification,
+          AICPA SOC 2 Type II audit attestation, or legal advice.
+        </span>
+      </div>
 
       {error && (
         <div className="compliance-alert error">

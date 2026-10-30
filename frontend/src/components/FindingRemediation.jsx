@@ -96,6 +96,15 @@ function identifyAction(finding) {
   return null;
 }
 
+function isIamAdminAccessFinding(finding) {
+  const service = getService(finding);
+  const combined = `${finding?.issue || ""} ${finding?.policy || ""} ${finding?.policy_arn || ""} ${finding?.description || ""} ${finding?.resource || ""} ${finding?.resource_type || ""} ${finding?.recommendation || ""}`.toLowerCase();
+  return (
+    (service === "IAM" || combined.includes("iam")) &&
+    (combined.includes("administratoraccess") || combined.includes("administrator access") || combined.includes("full administrator"))
+  );
+}
+
 function friendlyError(error) {
   const status = error?.response?.status;
   if (status === 401) return "Your session expired. Sign in again to continue.";
@@ -188,6 +197,7 @@ function FindingRemediation({ finding, accountId }) {
   const isViewer = getUserRole() === "viewer";
 
   const candidate = useMemo(() => identifyAction(finding), [finding]);
+  const isIamAdmin = useMemo(() => isIamAdminAccessFinding(finding), [finding]);
   const findingStatus = getFindingStatus(finding);
   const gatedService = ["LAMBDA", "KMS"].includes(getService(finding));
 
@@ -240,6 +250,7 @@ function FindingRemediation({ finding, accountId }) {
         rationale: metadata.rationale || null,
         risk_notes: metadata.risk_notes || null,
         action_id: metadata.suggested_action_id || proposal?.action_type || null,
+        structured_recommendation: metadata.structured_recommendation || null,
       };
     }
     return null;
@@ -294,6 +305,11 @@ function FindingRemediation({ finding, accountId }) {
         response?.remediation?.action_type ||
         null;
 
+      const structuredRecommendation =
+        response?.structured_recommendation ||
+        response?.remediation?.metadata?.structured_recommendation ||
+        null;
+
       const created = Boolean(response?.created);
       const deduplicated = Boolean(response?.deduplicated);
       const isNoAction = response?.status === "no_action";
@@ -306,10 +322,15 @@ function FindingRemediation({ finding, accountId }) {
         confidence,
         rationale,
         risk_notes: riskNotes,
+        structured_recommendation: structuredRecommendation,
       });
 
       if (isNoAction) {
-        setMessage("AI evaluated this finding: No registered automated action recommended.");
+        if (structuredRecommendation) {
+          setMessage("AI advisory recommendation generated. Review least-privilege plan below.");
+        } else {
+          setMessage("AI evaluated this finding: No registered automated action recommended.");
+        }
       } else if (response?.remediation) {
         const remediationDoc = response.remediation;
         setProposal(remediationDoc);
@@ -643,12 +664,32 @@ function FindingRemediation({ finding, accountId }) {
             </div>
           )}
 
-          {!candidate && (
+          {!candidate && isIamAdmin ? (
+            <div className="finding-remediation__notice finding-remediation__notice--amber" role="status">
+              <AlertTriangle size={16} aria-hidden="true" />
+              <div style={{ display: "flex", flexDirection: "column", gap: "6px", width: "100%" }}>
+                <p>
+                  <strong>Automated Removal Disabled:</strong> Automated removal of administrator access is intentionally disabled to prevent account lockout.
+                </p>
+                <div style={{ marginTop: "2px" }}>
+                  <strong style={{ display: "block", fontSize: "11px", color: "var(--rem-text, #f1fff7)" }}>
+                    Manual Remediation Checklist:
+                  </strong>
+                  <ul style={{ margin: "4px 0 0", paddingLeft: "18px", color: "var(--rem-muted, #94a3b8)", fontSize: "10px", lineHeight: "1.55" }}>
+                    <li>Confirm another working administrator account exists.</li>
+                    <li>Replace broad administrator permissions with suitable least-privilege policies.</li>
+                    <li>Review the changes in AWS IAM before applying them.</li>
+                    <li>Re-scan the account to verify the result.</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          ) : !candidate ? (
             <div className="finding-remediation__notice" role="status">
               <AlertTriangle size={16} />
               <p>No deterministic rule matched this finding. You can use AI to recommend a registered remediation.</p>
             </div>
-          )}
+          ) : null}
 
           <div className="finding-remediation__target">
             <span>Target resource</span>
@@ -701,9 +742,52 @@ function FindingRemediation({ finding, accountId }) {
                 </div>
               )}
 
+              {activeAiData.structured_recommendation && (
+                <div className="finding-remediation__structured-rec">
+                  <div className="finding-remediation__rec-section">
+                    <span className="finding-remediation__ai-field-label">Issue & Affected Resource</span>
+                    <p className="finding-remediation__ai-field-text">
+                      <strong>{activeAiData.structured_recommendation.affected_resource}:</strong> {activeAiData.structured_recommendation.issue}
+                    </p>
+                  </div>
+                  <div className="finding-remediation__rec-section">
+                    <span className="finding-remediation__ai-field-label">Security & Operational Risk</span>
+                    <p className="finding-remediation__ai-field-text finding-remediation__ai-field-text--risk">
+                      {activeAiData.structured_recommendation.risk}
+                    </p>
+                  </div>
+                  <div className="finding-remediation__rec-section">
+                    <span className="finding-remediation__ai-field-label">Proposed Least-Privilege Approach</span>
+                    <div className="finding-remediation__ai-field-text finding-remediation__ai-pre">
+                      {activeAiData.structured_recommendation.proposed_least_privilege_approach}
+                    </div>
+                  </div>
+                  <div className="finding-remediation__rec-section">
+                    <span className="finding-remediation__ai-field-label">Prerequisites</span>
+                    <div className="finding-remediation__ai-field-text finding-remediation__ai-pre">
+                      {activeAiData.structured_recommendation.prerequisites}
+                    </div>
+                  </div>
+                  <div className="finding-remediation__rec-section">
+                    <span className="finding-remediation__ai-field-label">Verification Steps</span>
+                    <div className="finding-remediation__ai-field-text finding-remediation__ai-pre">
+                      {activeAiData.structured_recommendation.verification_steps}
+                    </div>
+                  </div>
+                  <div className="finding-remediation__rec-section">
+                    <span className="finding-remediation__ai-field-label">Rollback Considerations</span>
+                    <div className="finding-remediation__ai-field-text finding-remediation__ai-pre">
+                      {activeAiData.structured_recommendation.rollback_considerations}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {activeAiData.status === "no_action" && (
                 <p className="finding-remediation__safe-note">
-                  Gemini analyzed this finding and did not recommend any registered automated remediation. Manual review is suggested.
+                  {activeAiData.structured_recommendation
+                    ? "AI recommendations are strictly advisory. In accordance with CloudGuardAI safety controls, no automated AWS changes are executed without human review."
+                    : "Gemini analyzed this finding and did not recommend any registered automated remediation. Manual review is suggested."}
                 </p>
               )}
             </div>

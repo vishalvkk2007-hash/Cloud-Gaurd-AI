@@ -1,3 +1,7 @@
+/* =========================================================
+   CLOUDGUARDAI — QUICK SHORTCUTS ACTIONS
+   ========================================================= */
+
 .quick-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -9,11 +13,11 @@
   align-items: center;
   justify-content: center;
   gap: 10px;
-  background: rgba(10, 25, 40, 0.6);
-  border: 1px solid rgba(40, 180, 255, 0.14);
-  padding: 14px 12px;
-  border-radius: 12px;
-  color: #a0bcc8;
+  background: var(--dash-bg-elevated, #1b2633);
+  border: 1px solid var(--dash-border-subtle, #1e2734);
+  padding: 13px 14px;
+  border-radius: var(--radius-md, 8px);
+  color: var(--dash-text-primary, #e7edf4);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -22,16 +26,21 @@
 }
 
 .quick-action svg {
-  color: #00cfff;
+  color: var(--dash-emerald, #10b981);
   flex-shrink: 0;
+  transition: transform 0.2s ease;
 }
 
 .quick-action:hover {
-  background: rgba(0, 207, 255, 0.08);
-  border-color: rgba(0, 207, 255, 0.32);
-  color: #00cfff;
-  transform: translateY(-2px);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+  background: var(--dash-bg-card-hover, #192330);
+  border-color: var(--dash-border-hover, #3b4b5e);
+  color: var(--dash-text-bright, #ffffff);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+
+.quick-action:hover svg {
+  transform: scale(1.1);
 }
 
 .quick-action:disabled {

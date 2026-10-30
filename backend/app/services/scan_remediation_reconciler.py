@@ -3,7 +3,7 @@
 # Phase 8: Authoritative Scan-Driven Finding Resolution
 # ============================================================
 
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 from typing import Any, Dict, List, Optional, Set
 
@@ -29,13 +29,18 @@ logger = logging.getLogger("cloudguardai.scan_reconciler")
 
 
 def _parse_datetime(value: Any) -> Optional[datetime]:
-    if isinstance(value, datetime):
-        return value
+    if value is None:
+        return None
     if isinstance(value, str):
         try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00")).replace(tzinfo=None)
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
         except Exception:
             return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
     return None
 
 
@@ -67,11 +72,13 @@ def reconcile_scan_remediations(
     if not account_id or not user_id or not scan_id:
         return {"resolved_count": 0, "resolved_findings": []}
 
-    if not isinstance(scan_started_at, datetime) or not isinstance(scan_completed_at, datetime):
+    start_utc = _parse_datetime(scan_started_at)
+    end_utc = _parse_datetime(scan_completed_at)
+    if not start_utc or not end_utc:
         return {"resolved_count": 0, "resolved_findings": []}
 
     # Fail closed on inconsistent timestamps
-    if scan_completed_at < scan_started_at:
+    if end_utc < start_utc:
         logger.warning(
             "Scan timestamps inverted: started_at=%s completed_at=%s. Skipping reconciliation.",
             scan_started_at,
@@ -163,12 +170,12 @@ def reconcile_scan_remediations(
             or remediation.get("updated_at")
         )
         exec_time = _parse_datetime(raw_exec_time)
-        if exec_time and exec_time > scan_started_at:
+        if exec_time and exec_time > start_utc:
             logger.debug(
                 "Remediation for finding %s executed at %s after scan started at %s; skipping",
                 finding_id,
                 exec_time,
-                scan_started_at,
+                start_utc,
             )
             continue
 

@@ -337,6 +337,68 @@
   50% { opacity: 0.6; }
 }
 
+/* ── AWS Connection Status Header Badge ── */
+.header-aws-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 18px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+
+.header-aws-badge.is-connected {
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  color: #10b981;
+}
+
+.header-aws-badge.is-connected:hover {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.45);
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.2);
+}
+
+.header-aws-badge.is-disconnected,
+.header-aws-badge.is-unavailable {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  color: #f87171;
+}
+
+.header-aws-badge.is-disconnected:hover,
+.header-aws-badge.is-unavailable:hover {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.45);
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.2);
+}
+
+.header-aws-badge.is-loading {
+  background: rgba(148, 163, 184, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #94a3b8;
+}
+
+.header-aws-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.header-aws-badge.is-connected .header-aws-dot {
+  animation: hdr-pulse 2s ease-in-out infinite;
+}
+
 /* ── Profile avatar legacy support ── */
 .profile {
   display: flex;
@@ -872,7 +934,18 @@
   .theme-toggle { width: 36px; padding: 0; }
 
   .notification-btn,
-  .status-badge { width: 34px; height: 34px; }
+  .status-badge,
+  .header-aws-badge {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .header-aws-label,
+  .status-badge-label {
+    display: none;
+  }
 
   .profile { width: 34px; height: 34px; font-size: 13px; }
 

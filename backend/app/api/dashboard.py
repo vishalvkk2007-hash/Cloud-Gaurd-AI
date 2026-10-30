@@ -47,8 +47,12 @@ def dashboard(
 
         return {
             "total_scans": 0,
-            "latest_risk_score": 0,
-            "average_risk_score": 0,
+            "latest_posture_score": 0,
+            "average_posture_score": 0,
+            "latest_risk_score": 0,  # Legacy alias for latest_posture_score
+            "average_risk_score": 0,  # Legacy alias for average_posture_score
+            "latest_risk_points": 0,
+            "average_risk_points": 0,
             "security_level": "Unknown",
             "aws_accounts": 0,
 
@@ -57,9 +61,13 @@ def dashboard(
             "critical_findings": 0,
             "compliance_score": 100,
 
-            "highest_risk": 0,
-            "lowest_risk": 0,
-            "average_risk": 0,
+            "highest_posture_score": 0,
+            "lowest_posture_score": 0,
+            "highest_risk_points": 0,
+            "lowest_risk_points": 0,
+            "highest_risk": 0,  # Legacy alias
+            "lowest_risk": 0,   # Legacy alias
+            "average_risk": 0,  # Legacy alias
             "critical_scans": 0,
 
             "risk_trend": [],
@@ -101,7 +109,9 @@ def dashboard(
             "account_id": 1,
             "aws_account_id": 1,
             "account_name": 1,
+            "posture_score": 1,
             "risk_score": 1,
+            "risk_points": 1,
             "security_level": 1,
             "resources": 1,
             "findings": 1,
@@ -122,6 +132,14 @@ def dashboard(
     # ========================================================
     # DEFAULT VALUES
     # ========================================================
+
+    highest_posture_score = 0
+    lowest_posture_score = 0
+    average_posture_score = 0
+
+    highest_risk_points = 0
+    lowest_risk_points = 0
+    average_risk_points = 0
 
     highest_risk = 0
     lowest_risk = 0
@@ -149,6 +167,8 @@ def dashboard(
         "cloudtrail": 0,
     }
 
+    posture_scores = []
+    risk_points_list = []
     risk_scores = []
     aws_accounts = set()
     accounts_with_resources = set()
@@ -166,19 +186,33 @@ def dashboard(
 
 
         # ----------------------------------------------------
-        # RISK SCORE & TREND (historical timeline)
+        # POSTURE SCORE & RISK POINTS
         # ----------------------------------------------------
 
         try:
-            score = float(scan.get("risk_score", 0) or 0)
+            posture_val = float(
+                scan.get("posture_score", scan.get("risk_score", 0)) or 0
+            )
         except (ValueError, TypeError):
-            score = 0
+            posture_val = 0.0
 
-        risk_scores.append(score)
+        try:
+            if scan.get("risk_points") is not None:
+                risk_pts_val = float(scan["risk_points"])
+            else:
+                risk_pts_val = max(0.0, min(100.0, 100.0 - posture_val))
+        except (ValueError, TypeError):
+            risk_pts_val = max(0.0, min(100.0, 100.0 - posture_val))
+
+        posture_scores.append(posture_val)
+        risk_points_list.append(risk_pts_val)
+        risk_scores.append(posture_val)
 
         risk_trend.append(
             {
-                "risk_score": score,
+                "posture_score": posture_val,
+                "risk_points": risk_pts_val,
+                "risk_score": posture_val,  # Backward-compatible alias
                 "scan_time": str(
                     scan.get("scan_time")
                     or scan.get("timestamp")
@@ -265,13 +299,22 @@ def dashboard(
 
 
     # ========================================================
-    # CALCULATE RISK STATISTICS
+    # CALCULATE POSTURE & RISK STATISTICS
     # ========================================================
 
-    if risk_scores:
-        highest_risk = max(risk_scores)
-        lowest_risk = min(risk_scores)
-        average_risk = round(sum(risk_scores) / len(risk_scores), 2)
+    if posture_scores:
+        highest_posture_score = max(posture_scores)
+        lowest_posture_score = min(posture_scores)
+        average_posture_score = round(sum(posture_scores) / len(posture_scores), 2)
+
+        highest_risk_points = max(risk_points_list)
+        lowest_risk_points = min(risk_points_list)
+        average_risk_points = round(sum(risk_points_list) / len(risk_points_list), 2)
+
+        # Legacy backward-compatible aliases
+        highest_risk = highest_posture_score
+        lowest_risk = lowest_posture_score
+        average_risk = average_posture_score
 
 
     # ========================================================
@@ -285,6 +328,8 @@ def dashboard(
     # LATEST SCAN & SECURITY LEVEL
     # ========================================================
 
+    latest_posture_score = 0
+    latest_risk_points = 0
     latest_risk_score = 0
     latest_security_level = "Unknown"
     latest_scan_info = None
@@ -293,11 +338,25 @@ def dashboard(
         first_scan = scans[0]
 
         try:
-            latest_risk_score = float(
-                first_scan.get("risk_score", 0) or 0
+            latest_posture_score = float(
+                first_scan.get(
+                    "posture_score",
+                    first_scan.get("risk_score", 0),
+                )
+                or 0
             )
         except (ValueError, TypeError):
-            latest_risk_score = 0
+            latest_posture_score = 0.0
+
+        try:
+            if first_scan.get("risk_points") is not None:
+                latest_risk_points = float(first_scan["risk_points"])
+            else:
+                latest_risk_points = max(0.0, min(100.0, 100.0 - latest_posture_score))
+        except (ValueError, TypeError):
+            latest_risk_points = max(0.0, min(100.0, 100.0 - latest_posture_score))
+
+        latest_risk_score = latest_posture_score
 
         latest_security_level = str(
             first_scan.get("security_level", "Unknown") or "Unknown"
@@ -323,6 +382,8 @@ def dashboard(
                 or first_scan.get("timestamp")
                 or "Unknown"
             ),
+            "posture_score": latest_posture_score,
+            "risk_points": latest_risk_points,
             "risk_score": latest_risk_score,
             "security_level": latest_security_level,
         }
@@ -334,13 +395,15 @@ def dashboard(
 
     if latest_security_level and latest_security_level != "Unknown":
         security_level = latest_security_level
-    elif average_risk <= 20:
+    elif average_posture_score >= 95:
         security_level = "Excellent"
-    elif average_risk <= 40:
+    elif average_posture_score >= 85:
         security_level = "Good"
-    elif average_risk <= 60:
+    elif average_posture_score >= 70:
+        security_level = "Needs Improvement"
+    elif average_posture_score >= 50:
         security_level = "Medium"
-    elif average_risk <= 80:
+    elif average_posture_score >= 25:
         security_level = "High"
     else:
         security_level = "Critical"
@@ -349,10 +412,13 @@ def dashboard(
     # ========================================================
     # COMPLIANCE SCORE
     # ========================================================
+    # Posture score represents health (0-100), where 100 is fully compliant/healthy.
+    # Therefore compliance_score directly tracks average posture score.
 
-    compliance_score = max(
-        0,
-        round(100 - average_risk, 2)
+    compliance_score = (
+        average_posture_score
+        if posture_scores
+        else 100
     )
 
 
@@ -371,6 +437,9 @@ def dashboard(
         if not isinstance(scan, dict):
             continue
 
+        scan_posture = float(scan.get("posture_score", scan.get("risk_score", 0)) or 0)
+        scan_risk_pts = float(scan.get("risk_points", max(0.0, 100.0 - scan_posture)) or 0)
+
         recent_scans.append(
             {
                 "id": str(scan.get("_id", "")),
@@ -381,7 +450,9 @@ def dashboard(
                         scan.get("account_name", "AWS Account"),
                     ),
                 ),
-                "risk_score": scan.get("risk_score", 0),
+                "posture_score": scan_posture,
+                "risk_points": scan_risk_pts,
+                "risk_score": scan.get("risk_score", scan_posture),
                 "security_level": scan.get("security_level", "Unknown"),
                 "scan_time": str(
                     scan.get("scan_time")
@@ -400,8 +471,12 @@ def dashboard(
     return {
         # Basic dashboard statistics
         "total_scans": len(scans),
-        "latest_risk_score": latest_risk_score,
-        "average_risk_score": average_risk,
+        "latest_posture_score": latest_posture_score,
+        "average_posture_score": average_posture_score,
+        "latest_risk_score": latest_risk_score,  # Legacy alias
+        "average_risk_score": average_risk,      # Legacy alias
+        "latest_risk_points": latest_risk_points,
+        "average_risk_points": average_risk_points,
         "security_level": security_level,
         "aws_accounts": len(aws_accounts),
 
@@ -411,10 +486,14 @@ def dashboard(
         "critical_findings": critical_findings,
         "compliance_score": compliance_score,
 
-        # Risk statistics
-        "highest_risk": highest_risk,
-        "lowest_risk": lowest_risk,
-        "average_risk": average_risk,
+        # Posture & Risk metrics
+        "highest_posture_score": highest_posture_score,
+        "lowest_posture_score": lowest_posture_score,
+        "highest_risk_points": highest_risk_points,
+        "lowest_risk_points": lowest_risk_points,
+        "highest_risk": highest_risk,  # Legacy alias
+        "lowest_risk": lowest_risk,    # Legacy alias
+        "average_risk": average_risk,  # Legacy alias
         "critical_scans": critical_scans,
 
         # Charts

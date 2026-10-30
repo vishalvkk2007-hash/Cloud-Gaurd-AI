@@ -25,7 +25,7 @@ from app.models.audit_log import (
     RESULT_FAILURE,
     RESULT_SUCCESS,
 )
-from app.models.aws_account import get_account
+from app.models.aws_account import get_account, ensure_external_id
 from app.models import remediation_settings
 from app.services.audit_log_service import record_event
 from app.services.aws_connection import (
@@ -273,6 +273,8 @@ def execute_ec2_instance_action(
         aws_account.get("aws_account_id") or aws_account.get("account") or ""
     )
     external_id = _safe_string(aws_account.get("external_id")) or None
+    if not external_id:
+        external_id = ensure_external_id(clean_account_id, aws_account.get("organization_id"))
 
     if not role_arn:
         raise EC2ControlExecutionError(
@@ -283,9 +285,10 @@ def execute_ec2_instance_action(
         )
 
     # 7. Assume AWS Role & Verify Identity
-    assume_kwargs = {"region": target_region}
-    if external_id:
-        assume_kwargs["external_id"] = external_id
+    assume_kwargs = {
+        "region": target_region,
+        "external_id": external_id,
+    }
 
     try:
         session = assume_aws_role(role_arn, **assume_kwargs)
@@ -760,6 +763,8 @@ def preview_bulk_ec2_action(
         aws_account.get("aws_account_id") or aws_account.get("account") or ""
     )
     external_id = _safe_string(aws_account.get("external_id")) or None
+    if not external_id:
+        external_id = ensure_external_id(clean_account_id, aws_account.get("organization_id"))
 
     if not role_arn:
         raise EC2ControlExecutionError(
@@ -780,9 +785,10 @@ def preview_bulk_ec2_action(
             target_region = "ap-south-1"
         assume_region = target_region
 
-    assume_kwargs = {"region": assume_region}
-    if external_id:
-        assume_kwargs["external_id"] = external_id
+    assume_kwargs = {
+        "region": assume_region,
+        "external_id": external_id,
+    }
 
     try:
         session = assume_aws_role(role_arn, **assume_kwargs)
@@ -1165,6 +1171,8 @@ def execute_bulk_ec2_action(
             aws_account.get("aws_account_id") or aws_account.get("account") or ""
         )
         external_id = _safe_string(aws_account.get("external_id")) or None
+        if not external_id:
+            external_id = ensure_external_id(clean_account_id, aws_account.get("organization_id"))
 
         if not role_arn:
             raise EC2ControlExecutionError(
@@ -1183,9 +1191,10 @@ def execute_bulk_ec2_action(
                 target_region = "ap-south-1"
             assume_region = target_region
 
-        assume_kwargs = {"region": assume_region}
-        if external_id:
-            assume_kwargs["external_id"] = external_id
+        assume_kwargs = {
+            "region": assume_region,
+            "external_id": external_id,
+        }
 
         try:
             session = assume_aws_role(role_arn, **assume_kwargs)

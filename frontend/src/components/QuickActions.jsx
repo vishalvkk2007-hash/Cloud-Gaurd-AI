@@ -8,6 +8,14 @@ import { ClipboardList, FileText, Play, PlugZap } from "lucide-react";
 
 import api from "../services/api";
 
+import {
+    createScanJob,
+    getScanJobProgress,
+    setActiveScanJob,
+    getActiveScanJob,
+    clearActiveScanJob,
+} from "../services/scanJobService.js";
+
 import "./QuickActions.css";
 
 import ScanProgressModal from "./ScanProgressModal";
@@ -19,6 +27,15 @@ function QuickActions({ onRefresh }) {
 
     const [showScanner, setShowScanner] =
         useState(false);
+
+    const [activeJobId, setActiveJobId] =
+        useState(null);
+
+    const [scanProgress, setScanProgress] =
+        useState(null);
+
+    const [scanError, setScanError] =
+        useState(null);
 
     const [scanCompleted, setScanCompleted] =
         useState(false);
@@ -36,6 +53,18 @@ function QuickActions({ onRefresh }) {
     const onboardingScanStarted =
         useRef(false);
 
+    // =====================================
+    // BROWSER REFRESH RECOVERY
+    // =====================================
+    useEffect(() => {
+        const active = getActiveScanJob();
+        if (active && active.jobId) {
+            setActiveJobId(active.jobId);
+            setShowScanner(true);
+            pollScanJob(active.jobId);
+        }
+        return () => stopPolling();
+    }, []);
 
     // =====================================
     // STOP JOB POLLING
@@ -64,36 +93,27 @@ function QuickActions({ onRefresh }) {
 
         stopPolling();
 
-
         const checkJob = async () => {
 
             try {
 
-                const response =
-                    await api.get(
-                        `/scan-jobs/${jobId}`
-                    );
+                const progressData =
+                    await getScanJobProgress(jobId);
 
-
-                const job =
-                    response.data?.job;
-
-
-                if (!job) {
+                if (!progressData) {
 
                     return;
 
                 }
 
+                setScanProgress(progressData);
 
                 const status =
-                    job.status;
-
+                    (progressData.job_status || progressData.status || "queued").toLowerCase();
 
                 setScanStatus(
                     status
                 );
-
 
                 // -------------------------
                 // COMPLETED
@@ -105,11 +125,11 @@ function QuickActions({ onRefresh }) {
                 ) {
 
                     stopPolling();
+                    clearActiveScanJob();
 
                     setScanCompleted(
                         true
                     );
-
 
                     if (onRefresh) {
 
@@ -121,7 +141,6 @@ function QuickActions({ onRefresh }) {
 
                 }
 
-
                 // -------------------------
                 // FAILED
                 // -------------------------
@@ -132,14 +151,10 @@ function QuickActions({ onRefresh }) {
                 ) {
 
                     stopPolling();
+                    clearActiveScanJob();
 
-                    setShowScanner(
-                        false
-                    );
-
-
-                    alert(
-                        job.error_message ||
+                    setScanError(
+                        progressData.error_message ||
                         "AWS Security Scan Failed."
                     );
 
@@ -160,13 +175,11 @@ function QuickActions({ onRefresh }) {
 
         };
 
-
         /*
          * Check immediately.
          */
 
         checkJob();
-
 
         /*
          * Continue checking every 2 seconds.
@@ -240,13 +253,13 @@ function QuickActions({ onRefresh }) {
              */
 
             const response =
-                await api.post(
-                    `/scan-jobs?account_id=${encodeURIComponent(accountId)}`
+                await createScanJob(
+                    accountId
                 );
 
 
             const job =
-                response.data?.job;
+                response?.job;
 
 
             const jobId =
@@ -261,6 +274,9 @@ function QuickActions({ onRefresh }) {
 
             }
 
+            setActiveJobId(jobId);
+            setActiveScanJob(jobId, accountId);
+            setScanError(null);
 
             setScanStatus(
                 job.status ||
@@ -415,37 +431,25 @@ function QuickActions({ onRefresh }) {
 
 
             <ScanProgressModal
-
-                open={
-                    showScanner
-                }
-
-                status={
-                    scanStatus
-                }
-
-                completed={
-                    scanCompleted
-                }
-
+                open={showScanner}
+                jobId={activeJobId}
+                progress={scanProgress}
+                status={scanStatus}
+                completed={scanCompleted}
+                error={scanError}
                 onClose={() => {
-
                     stopPolling();
-
-                    setShowScanner(
-                        false
-                    );
-
+                    setShowScanner(false);
                 }}
-
                 onComplete={() => {
-
-                    setScanCompleted(
-                        true
-                    );
-
+                    setScanCompleted(true);
+                    if (onRefresh) {
+                        onRefresh();
+                    }
                 }}
-
+                onRetry={() => {
+                    runAwsScan();
+                }}
             />
 
         </>

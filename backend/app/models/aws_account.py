@@ -12,7 +12,14 @@ from app.database.connection import db
 
 aws_accounts_collection = db["aws_accounts"]
 
-EXTERNAL_ID_SALT = os.getenv("EXTERNAL_ID_SALT", "cloudguardai-external-id-secret-salt")
+from app.core.config_validation import get_external_id_salt
+
+
+def _resolve_external_id_salt() -> str:
+    return get_external_id_salt()
+
+
+EXTERNAL_ID_SALT = get_external_id_salt()
 
 
 def generate_external_id(organization_id: str) -> str:
@@ -22,8 +29,9 @@ def generate_external_id(organization_id: str) -> str:
     """
     org_clean = str(organization_id or "").strip()
     nonce = secrets.token_hex(12)
+    salt = _resolve_external_id_salt()
     sig = hmac.new(
-        EXTERNAL_ID_SALT.encode("utf-8"),
+        salt.encode("utf-8"),
         f"{org_clean}:{nonce}".encode("utf-8"),
         hashlib.sha256
     ).hexdigest()[:16]
@@ -44,8 +52,9 @@ def verify_external_id_binding(external_id: str, organization_id: str) -> bool:
     org_clean = str(organization_id).strip()
     if not org_clean.startswith(org_prefix):
         return False
+    salt = _resolve_external_id_salt()
     expected_sig = hmac.new(
-        EXTERNAL_ID_SALT.encode("utf-8"),
+        salt.encode("utf-8"),
         f"{org_clean}:{nonce}".encode("utf-8"),
         hashlib.sha256
     ).hexdigest()[:16]

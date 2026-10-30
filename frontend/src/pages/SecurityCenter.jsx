@@ -280,7 +280,10 @@ function SecurityCenter() {
     );
   }
 
-  const riskScore = scan?.risk_score ?? "—";
+  const riskScore =
+    scan?.posture_score ??
+    scan?.risk_score ??
+    "—";
 
   const securityLevel =
     scan?.security_level || "Unknown";

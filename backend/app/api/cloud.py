@@ -2730,12 +2730,30 @@ def control_security_group(
         )
 
 
+def _report_scan_job_stage(job_id, organization_id, stage, status="running", metadata=None):
+    if not job_id or not organization_id:
+        return
+    try:
+        from app.services.scan_job_service import update_job_stage
+        update_job_stage(
+            job_id=job_id,
+            organization_id=organization_id,
+            stage=stage,
+            status=status,
+            metadata=metadata,
+        )
+    except Exception as exc:
+        logger.warning("Failed to report scan job stage %s for job %s: %s", stage, job_id, exc)
+
+
 @router.get("/aws/scan/{account_id}")
 def scan_aws(
     account_id: str,
     current_user=Depends(verify_token),
     region: Optional[str] = Query(default=None),
     services: Optional[str] = Query(default=None),
+    job_id: Optional[str] = Query(default=None),
+    trigger: Optional[str] = Query(default=None),
 ):
 
     if not isinstance(region, str):
@@ -2746,6 +2764,15 @@ def scan_aws(
         allowed_services = {s.strip().lower() for s in services.split(",") if s.strip()}
 
     scan_started_at = datetime.now(timezone.utc)
+    active_stage = "INITIALIZING"
+
+    from app.services.scan_job_service import is_scan_job_locking_ready
+    if not is_scan_job_locking_ready():
+        logger.error("Scan execution rejected: Distributed locking index prerequisite is not verified.")
+        raise HTTPException(
+            status_code=503,
+            detail="Scan execution is unavailable: Distributed locking index prerequisite is not verified.",
+        )
 
     try:
 
@@ -2771,6 +2798,8 @@ def scan_aws(
                 status_code=403,
                 detail="Organization context is required for scanning."
             )
+
+        _report_scan_job_stage(job_id, organization_id, "INITIALIZING", "running")
 
         # ====================================================
         # GET AWS ACCOUNT
@@ -2943,6 +2972,10 @@ def scan_aws(
                     "different AWS account."
                 )
             )
+
+        _report_scan_job_stage(job_id, organization_id, "INITIALIZING", "completed")
+        active_stage = "INGESTING_RESOURCES"
+        _report_scan_job_stage(job_id, organization_id, "INGESTING_RESOURCES", "running")
 
         # Determine target regions for scan
         account_region = _safe_string(aws_account.get("region") or "ap-south-1")
@@ -3639,6 +3672,20 @@ def scan_aws(
 
         }
 
+        total_res_count = sum(resources.values())
+        _report_scan_job_stage(
+            job_id,
+            organization_id,
+            "INGESTING_RESOURCES",
+            "completed",
+            metadata={
+                "resource_counts": resources,
+                "total_resources": total_res_count,
+            },
+        )
+        active_stage = "EVALUATING_RULES"
+        _report_scan_job_stage(job_id, organization_id, "EVALUATING_RULES", "running")
+
         # ====================================================
         # SECURITY RISK ANALYSIS
         # ====================================================
@@ -3695,6 +3742,16 @@ def scan_aws(
             relationship_inventory,
         )
 
+        _report_scan_job_stage(
+            job_id,
+            organization_id,
+            "EVALUATING_RULES",
+            "completed",
+            metadata={"findings_count": len(findings)},
+        )
+        active_stage = "AI_CORRELATION"
+        _report_scan_job_stage(job_id, organization_id, "AI_CORRELATION", "running")
+
         # ====================================================
         # PERSIST FINDINGS
         #
@@ -3734,6 +3791,26 @@ def scan_aws(
         gemini_analysis = ask_gemini(
             findings
         )
+
+        has_ai_analysis = bool(gemini_analysis and (not isinstance(gemini_analysis, dict) or not gemini_analysis.get("error")))
+        if has_ai_analysis:
+            _report_scan_job_stage(
+                job_id,
+                organization_id,
+                "AI_CORRELATION",
+                "completed",
+                metadata={"ai_enabled": True},
+            )
+        else:
+            _report_scan_job_stage(
+                job_id,
+                organization_id,
+                "AI_CORRELATION",
+                "skipped",
+                metadata={"ai_enabled": False, "reason": "AI correlation skipped or not configured"},
+            )
+        active_stage = "STORING_FINDINGS"
+        _report_scan_job_stage(job_id, organization_id, "STORING_FINDINGS", "running")
 
         # ====================================================
         # SCAN COMPLETION TIME
@@ -3797,6 +3874,9 @@ def scan_aws(
                 "region",
                 "ap-south-1"
             ),
+
+            # Scan execution trigger (continuous_monitor | manual)
+            "trigger": trigger or "manual",
 
             # ------------------------------------------------
             # Risk
@@ -3962,6 +4042,13 @@ def scan_aws(
         )
 
         scan["_id"] = scan_id
+
+        _report_scan_job_stage(
+            job_id,
+            organization_id,
+            "STORING_FINDINGS",
+            "completed",
+        )
 
         # ====================================================
         # SAAS QUOTA: SCAN CONSUMED
@@ -4263,6 +4350,14 @@ def scan_aws(
         except Exception:
             pass
 
+        _report_scan_job_stage(
+            locals().get("job_id"),
+            locals().get("organization_id"),
+            locals().get("active_stage", "INITIALIZING"),
+            "failed",
+            metadata={"error_message": str(e)},
+        )
+
         raise
 
     except Exception as e:
@@ -4307,6 +4402,14 @@ def scan_aws(
             )
         except Exception:
             pass
+
+        _report_scan_job_stage(
+            locals().get("job_id"),
+            locals().get("organization_id"),
+            locals().get("active_stage", "INITIALIZING"),
+            "failed",
+            metadata={"error_message": str(e)},
+        )
 
         # Do not expose internal exception text through the API.
         raise HTTPException(
@@ -4778,3 +4881,32 @@ def filter_history(
         organization_id=organization_id
 
     )
+
+
+# ============================================================
+# CONTINUOUS MONITORING STATUS
+# ============================================================
+
+@router.get("/monitoring/status")
+def get_continuous_monitoring_status(
+    current_user=Depends(verify_token),
+):
+    """
+    Return continuous security monitoring engine status, scheduler interval,
+    and last execution telemetry for the authenticated tenant.
+    """
+    organization_id = _safe_string(
+        current_user.get("organization") or current_user.get("organization_id")
+    )
+    if not organization_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Organization context is required for monitoring telemetry.",
+        )
+
+    from app.services.monitoring.scheduler import get_monitoring_status
+    status_data = get_monitoring_status(organization_id=organization_id)
+    return {
+        "status": "success",
+        "monitoring": status_data,
+    }

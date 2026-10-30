@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import api from "../services/api";
+import { rollbackRemediation } from "../services/remediationService";
 import "./Remediation.css";
 
 const STATUS_META = {
@@ -11,6 +12,9 @@ const STATUS_META = {
   FAILED: { label: "Failed", className: "failed" },
   REJECTED: { label: "Rejected", className: "rejected" },
   CANCELLED: { label: "Cancelled", className: "cancelled" },
+  ROLLING_BACK: { label: "Rolling Back", className: "executing" },
+  ROLLED_BACK: { label: "Rolled Back", className: "cancelled" },
+  ROLLBACK_FAILED: { label: "Rollback Failed", className: "failed" },
 };
 
 const SEVERITY_META = {
@@ -24,6 +28,7 @@ const TERMINAL_STATUSES = new Set([
   "COMPLETED",
   "REJECTED",
   "CANCELLED",
+  "ROLLED_BACK",
 ]);
 
 function normalizeStatus(value) {
@@ -568,6 +573,42 @@ function Remediation() {
     }
   }
 
+  async function handleRollbackRemediation() {
+    if (!selected || actionLoading) return;
+
+    const id = getRemediationId(selected);
+    if (!id) {
+      setError("Remediation ID is missing.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "Are you sure you want to ROLL BACK this remediation? This will restore the verified pre-remediation AWS configuration."
+    );
+
+    if (!confirmed) return;
+
+    setActionLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      const response = await rollbackRemediation(id);
+      showSuccess(
+        response?.message || "Remediation successfully rolled back and verified in AWS."
+      );
+      await loadRemediations();
+      await refreshSelected(id);
+    } catch (err) {
+      console.error("Failed to rollback remediation:", err);
+      setError(getErrorMessage(err));
+      await loadRemediations();
+      await refreshSelected(id);
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
   const requestedFindingId =
     new URLSearchParams(window.location.search).get("finding_id");
 
@@ -840,7 +881,7 @@ function Remediation() {
                       <h3>AI Proposal Intelligence</h3>
                     </div>
                     <span className="ai-model-tag">
-                      {selected.metadata?.model || "gemini-3.6-flash"}
+                      {selected.metadata?.model || "gemini-3.8-flash"}
                     </span>
                   </div>
 
@@ -1076,6 +1117,22 @@ function Remediation() {
                     type="button"
                   >
                     {actionLoading ? "Executing..." : "⚡ Execute AWS Remediation"}
+                  </button>
+                )}
+
+                {selectedStatus === "COMPLETED" && (
+                  <button
+                    className="action-button rollback"
+                    style={{
+                      backgroundColor: "rgba(239, 68, 68, 0.15)",
+                      borderColor: "rgba(239, 68, 68, 0.5)",
+                      color: "#fca5a5",
+                    }}
+                    onClick={handleRollbackRemediation}
+                    disabled={actionLoading}
+                    type="button"
+                  >
+                    {actionLoading ? "Processing Rollback..." : "↺ Roll Back Remediation"}
                   </button>
                 )}
 

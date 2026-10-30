@@ -396,11 +396,11 @@ function Onboarding() {
           <div>
 
             <div style={styles.eyebrow}>
-              CLOUDGUARDAI
+              CLOUD SECURITY POSTURE MANAGEMENT SYSTEM
             </div>
 
             <h1 style={styles.mainTitle}>
-              Welcome to CloudGuardAI
+              Welcome to CLOUDGAURD
             </h1>
 
             <p style={styles.subtitle}>

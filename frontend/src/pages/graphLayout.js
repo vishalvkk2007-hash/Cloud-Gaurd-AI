@@ -5,13 +5,13 @@
 
 export const NODE_WIDTH = 210;
 export const NODE_HEIGHT = 62;
-export const RANK_GAP_X = 140;
-export const NODE_GAP_Y = 24;
-export const MAX_PER_SUBCOLUMN = 7;
-export const SUBCOLUMN_GAP_X = 24;
+export const RANK_GAP_X = 160;
+export const NODE_GAP_Y = 28;
+export const MAX_PER_SUBCOLUMN = 8;
+export const SUBCOLUMN_GAP_X = 40;
 export const PADDING_X = 60;
-export const PADDING_Y = 60;
-export const MAX_VISIBLE_NODES = 120;
+export const PADDING_Y = 70;
+export const MAX_VISIBLE_NODES = 500;
 
 export const RELATIONSHIP_COLORS = {
   EXPOSES: "#fb7185", // Neon rose
@@ -297,6 +297,29 @@ export function getLayerForNode(node) {
   return 3;
 }
 
+export function getNodeGroupPriority(node) {
+  const type = getNodeType(node);
+  // Within Tier 3: Compute first, Data second
+  if (["EC2", "EC2_INSTANCE"].includes(type)) return 10;
+  if (["LAMBDA", "LAMBDA_FUNCTION"].includes(type)) return 20;
+  if (["RDS", "RDS_DATABASE", "RDS_INSTANCE"].includes(type)) return 30;
+  if (["S3", "S3_BUCKET"].includes(type)) return 40;
+
+  // Within Tier 1: Ingress first, VPC, Route Table, Subnets
+  if (["INTERNET_GATEWAY", "NAT_GATEWAY"].includes(type)) return 10;
+  if (type === "VPC") return 20;
+  if (type === "ROUTE_TABLE") return 30;
+  if (type === "SUBNET") return 40;
+
+  // Within Tier 4: Roles & Users first, then Policies, then Keys
+  if (["IAM_ROLE", "IAM_USER"].includes(type)) return 10;
+  if (type === "IAM_GROUP") return 20;
+  if (["IAM_POLICY", "IAM_USER_POLICY"].includes(type)) return 30;
+  if (["KMS", "KMS_KEY"].includes(type)) return 40;
+
+  return 50;
+}
+
 // ============================================================
 // DETERMINISTIC RANKED DAG LAYOUT
 // ============================================================
@@ -338,8 +361,13 @@ export function buildGraphLayout(nodes, edges) {
   tierBuckets.forEach((tierNodes, tierIndex) => {
     if (tierNodes.length === 0) return;
 
-    // Sort nodes stably by name / identifier to guarantee deterministic layout
-    tierNodes.sort((a, b) => getNodeId(a).localeCompare(getNodeId(b)));
+    // Sort nodes deterministically: category priority first, then stable identifier
+    tierNodes.sort((a, b) => {
+      const prioA = getNodeGroupPriority(a);
+      const prioB = getNodeGroupPriority(b);
+      if (prioA !== prioB) return prioA - prioB;
+      return getNodeId(a).localeCompare(getNodeId(b));
+    });
 
     const numSubCols = Math.max(1, Math.ceil(tierNodes.length / MAX_PER_SUBCOLUMN));
     const rowsPerSubCol = Math.ceil(tierNodes.length / numSubCols);
@@ -358,7 +386,7 @@ export function buildGraphLayout(nodes, edges) {
     });
   });
 
-  // 3. Compute maximum column height for vertical centering
+  // 3. Compute maximum column height for canvas bounding
   const maxTierHeight = Math.max(
     NODE_HEIGHT,
     ...activeTiers.map((t) => t.tierHeight)
@@ -367,11 +395,11 @@ export function buildGraphLayout(nodes, edges) {
   const positions = new Map();
   let currentX = PADDING_X;
 
-  // 4. Place each tier horizontally with vertical centering
+  // 4. Place each tier horizontally with aligned top padding
   activeTiers.forEach((tier) => {
     const tierStartX = currentX;
     tier.startX = tierStartX;
-    const tierStartY = PADDING_Y + (maxTierHeight - tier.tierHeight) / 2;
+    const tierStartY = PADDING_Y;
 
     tier.nodes.forEach((node, nodeIdx) => {
       const subCol = Math.floor(nodeIdx / tier.rowsPerSubCol);
@@ -393,7 +421,7 @@ export function buildGraphLayout(nodes, edges) {
   });
 
   const totalWidth = Math.max(900, currentX - RANK_GAP_X + PADDING_X);
-  const totalHeight = Math.max(600, maxTierHeight + PADDING_Y * 2);
+  const totalHeight = Math.max(680, maxTierHeight + PADDING_Y + 80);
 
   // Compute bounding box of all placed nodes
   let minX = Infinity;
@@ -470,7 +498,7 @@ export function computeEdgePath(sourcePos, targetPos) {
 // AUTOMATIC VIEWPORT FITTING
 // ============================================================
 
-export function fitToViewport(containerWidth, containerHeight, layoutData) {
+export function fitToViewport(containerWidth, containerHeight, layoutData, options = {}) {
   const cw = Math.max(100, containerWidth || 0);
   const ch = Math.max(100, containerHeight || 0);
 
@@ -503,14 +531,24 @@ export function fitToViewport(containerWidth, containerHeight, layoutData) {
   const scaleY = availH / contentH;
   const rawScale = Math.min(scaleX, scaleY);
 
-  // Clamp zoom safely between 0.35x and 1.1x so graphs are neither microscopic nor blown up
-  const fitZoom = Math.max(0.35, Math.min(1.1, Number(rawScale.toFixed(2))));
+  const minClamp = typeof options.minZoom === "number" ? options.minZoom : 0.35;
+  const maxClamp = typeof options.maxZoom === "number" ? options.maxZoom : 1.1;
+
+  // Clamp zoom safely between configured bounds
+  const fitZoom = Math.max(minClamp, Math.min(maxClamp, Number(rawScale.toFixed(2))));
 
   const midX = minX + contentW / 2;
   const midY = minY + contentH / 2;
 
-  const panX = Math.round(cw / 2 - midX * fitZoom);
-  const panY = Math.round(ch / 2 - midY * fitZoom);
+  let panX = Math.round(cw / 2 - midX * fitZoom);
+  let panY = Math.round(ch / 2 - midY * fitZoom);
+
+  // If initial/legible mode is requested and zoom was clamped for readability,
+  // align gracefully to the left to bring ingress/network tiers into immediate focus
+  if (options.initialView && fitZoom > rawScale) {
+    panX = Math.max(30, Math.round(padding - minX * fitZoom));
+    panY = Math.max(30, Math.round(padding - minY * fitZoom));
+  }
 
   return { zoom: fitZoom, pan: { x: panX, y: panY } };
 }

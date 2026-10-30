@@ -87,7 +87,7 @@ function Register() {
 
     <div className="auth-page">
       <header className="auth-site-header">
-        <div className="auth-site-brand"><span className="auth-site-mark"><ShieldCheck size={19} /></span><span>CloudGuard<span>AI</span></span></div>
+        <div className="auth-site-brand"><span className="auth-site-mark"><ShieldCheck size={19} /></span><span>CLOUD<span>GAURD</span></span></div>
         <nav className="auth-site-nav" aria-label="Product navigation"><span>Product</span><span>Features</span><span>Pricing</span><span>Resources</span><span>Company</span></nav>
         <div className="auth-site-actions"><button type="button" className="auth-outline-action" onClick={() => navigate("/")}>Sign In</button><span className="auth-current-link">Get Started</span></div>
       </header>
@@ -124,7 +124,7 @@ function Register() {
         <div className="auth-logo">
           <div className="shield-icon"><ShieldCheck size={25} /></div>
           <h1>Create your secure workspace</h1>
-          <p>Join the CloudGuardAI security platform</p>
+          <p>Join CLOUD SECURITY POSTURE MANAGEMENT SYSTEM (CLOUDGAURD)</p>
         </div>
 
         <div className="auth-form">

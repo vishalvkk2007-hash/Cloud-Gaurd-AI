@@ -1,9 +1,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import api from "../services/api";
+import { getDriftEvents, getScanSnapshots } from "../services/driftService";
 import "./History.css";
 
 function History() {
+  const [activeTab, setActiveTab] = useState("scans"); // "scans" | "drift"
   const [scans, setScans] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedScan, setSelectedScan] = useState(null);
@@ -11,6 +13,16 @@ function History() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");
   const [error, setError] = useState("");
+
+  // Drift states
+  const [driftEvents, setDriftEvents] = useState([]);
+  const [driftLoading, setDriftLoading] = useState(false);
+  const [driftFilterType, setDriftFilterType] = useState("ALL");
+  const [driftFilterEvent, setDriftFilterEvent] = useState("ALL");
+  const [driftSearch, setDriftSearch] = useState("");
+  const [selectedDriftEvent, setSelectedDriftEvent] = useState(null);
+  const [scanSnapshots, setScanSnapshots] = useState([]);
+  const [snapshotsLoading, setSnapshotsLoading] = useState(false);
 
   // ============================================================
   // LOAD SCAN HISTORY
@@ -81,6 +93,33 @@ function History() {
   }, [loadHistory]);
 
   // ============================================================
+  // LOAD DRIFT EVENTS
+  // ============================================================
+
+  const loadDriftEvents = useCallback(async () => {
+    try {
+      setDriftLoading(true);
+      setError("");
+      const params = {};
+      if (driftFilterType !== "ALL") params.resourceType = driftFilterType;
+      if (driftFilterEvent !== "ALL") params.eventType = driftFilterEvent;
+      const res = await getDriftEvents(params);
+      setDriftEvents(Array.isArray(res?.events) ? res.events : []);
+    } catch (err) {
+      console.error("[DRIFT LOAD ERROR]", err);
+      setDriftEvents([]);
+    } finally {
+      setDriftLoading(false);
+    }
+  }, [driftFilterType, driftFilterEvent]);
+
+  useEffect(() => {
+    if (activeTab === "drift") {
+      loadDriftEvents();
+    }
+  }, [activeTab, loadDriftEvents]);
+
+  // ============================================================
   // INSPECT SCAN
   // ============================================================
 
@@ -124,6 +163,18 @@ function History() {
         );
       } else {
         setSelectedScan(scan);
+      }
+
+      // Load configuration snapshots for this scan run
+      setSnapshotsLoading(true);
+      setScanSnapshots([]);
+      try {
+        const snaps = await getScanSnapshots(scan._id);
+        setScanSnapshots(Array.isArray(snaps) ? snaps : []);
+      } catch {
+        setScanSnapshots([]);
+      } finally {
+        setSnapshotsLoading(false);
       }
     } catch (err) {
       console.error(
@@ -261,9 +312,19 @@ function History() {
     scan?.aws_account_id ||
     "—";
 
+  const getPostureScore = (scan) => {
+    const value = scan?.posture_score;
+    if (value === null || value === undefined || value === "") {
+      return "—";
+    }
+    const number = Number(value);
+    return Number.isFinite(number) ? number.toFixed(1) : String(value);
+  };
+
   const getRiskScore = (scan) => {
     const value =
       scan?.risk_score ??
+      scan?.risk_points ??
       scan?.riskScore;
 
     if (
@@ -277,7 +338,7 @@ function History() {
     const number = Number(value);
 
     return Number.isFinite(number)
-      ? number.toFixed(2)
+      ? number.toFixed(1)
       : String(value);
   };
 
@@ -286,27 +347,34 @@ function History() {
       return scan.security_level;
     }
 
-    const score = Number(
-      scan?.risk_score
-    );
+    let score = null;
+    if (scan?.posture_score !== undefined && scan?.posture_score !== null) {
+      score = Number(scan.posture_score);
+    } else if (scan?.risk_score !== undefined && scan?.risk_score !== null) {
+      score = Math.max(0, 100 - Number(scan.risk_score));
+    }
 
-    if (!Number.isFinite(score)) {
+    if (score === null || !Number.isFinite(score)) {
       return "Unknown";
     }
 
-    if (score >= 80) {
-      return "Critical";
+    if (score >= 90) {
+      return "Excellent";
+    }
+
+    if (score >= 75) {
+      return "Good";
     }
 
     if (score >= 60) {
-      return "High Risk";
+      return "Moderate Risk";
     }
 
     if (score >= 40) {
-      return "Medium Risk";
+      return "High Risk";
     }
 
-    return "Low Risk";
+    return "Critical";
   };
 
   const getScanDate = (scan) => {
@@ -452,6 +520,23 @@ function History() {
     };
   };
 
+  const filteredDriftEvents = useMemo(() => {
+    const q = driftSearch.trim().toLowerCase();
+    return driftEvents.filter((evt) => {
+      if (driftFilterType !== "ALL" && String(evt?.resource_type).toUpperCase() !== driftFilterType) {
+        return false;
+      }
+      if (driftFilterEvent !== "ALL" && String(evt?.event_type).toUpperCase() !== driftFilterEvent) {
+        return false;
+      }
+      if (!q) return true;
+      const rid = String(evt?.resource_id || "").toLowerCase();
+      const acc = String(evt?.aws_account_id || "").toLowerCase();
+      const typ = String(evt?.resource_type || "").toLowerCase();
+      return rid.includes(q) || acc.includes(q) || typ.includes(q);
+    });
+  }, [driftEvents, driftSearch, driftFilterType, driftFilterEvent]);
+
   // ============================================================
   // UI
   // ============================================================
@@ -462,63 +547,45 @@ function History() {
       <div className="history-header">
         <div>
           <div className="history-eyebrow">
-            CLOUD SECURITY
+            CLOUD AUDIT & DRIFT
           </div>
 
-          <h1>Scan History</h1>
+          <h1>{activeTab === "scans" ? "Scan History" : "Configuration Drift Timeline"}</h1>
 
           <p>
-            Complete historical log of
-            automated and manual cloud
-            scans.
+            {activeTab === "scans"
+              ? "Complete historical log of automated and manual cloud scans."
+              : "Timeline of detected state drifts and baseline configuration differences across monitored AWS resources."}
           </p>
         </div>
 
-        <button
-          className="history-refresh-btn"
-          onClick={loadHistory}
-          disabled={loading}
-        >
-          ↻{" "}
-          {loading
-            ? "Refreshing..."
-            : "Refresh History"}
-        </button>
-      </div>
+        <div className="history-header-actions">
+          <div className="history-tabs">
+            <button
+              className={`history-tab-btn ${activeTab === "scans" ? "active" : ""}`}
+              onClick={() => setActiveTab("scans")}
+            >
+              Scan Runs ({scans.length})
+            </button>
+            <button
+              className={`history-tab-btn ${activeTab === "drift" ? "active" : ""}`}
+              onClick={() => {
+                setActiveTab("drift");
+                loadDriftEvents();
+              }}
+            >
+              Configuration Drift ({driftEvents.length})
+            </button>
+          </div>
 
-      {/* TOOLBAR */}
-      <div className="history-toolbar">
-        <input
-          type="text"
-          value={search}
-          onChange={(event) =>
-            setSearch(event.target.value)
-          }
-          placeholder="Search Account ID or Security Level..."
-        />
-
-        <select
-          value={filter}
-          onChange={(event) =>
-            setFilter(event.target.value)
-          }
-        >
-          <option value="All">
-            All
-          </option>
-          <option value="Critical">
-            Critical
-          </option>
-          <option value="High Risk">
-            High Risk
-          </option>
-          <option value="Medium Risk">
-            Medium Risk
-          </option>
-          <option value="Low Risk">
-            Low Risk
-          </option>
-        </select>
+          <button
+            className="history-refresh-btn"
+            onClick={activeTab === "scans" ? loadHistory : loadDriftEvents}
+            disabled={loading || driftLoading}
+          >
+            ↻ {loading || driftLoading ? "Refreshing..." : "Refresh"}
+          </button>
+        </div>
       </div>
 
       {/* ERROR */}
@@ -528,149 +595,261 @@ function History() {
         </div>
       )}
 
-      {/* TABLE */}
-      <div className="history-card">
-        <div className="history-table-wrapper">
-          <table className="history-table">
-            <thead>
-              <tr>
-                <th>Date & Time</th>
-                <th>AWS Account</th>
-                <th>Risk Score</th>
-                <th>Security Level</th>
-                <th>Coverage</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
+      {/* TAB 1: SCAN RUNS */}
+      {activeTab === "scans" && (
+        <>
+          {/* TOOLBAR */}
+          <div className="history-toolbar">
+            <input
+              type="text"
+              value={search}
+              onChange={(event) =>
+                setSearch(event.target.value)
+              }
+              placeholder="Search Account ID or Security Level..."
+            />
 
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td
-                    colSpan="6"
-                    className="history-empty"
-                  >
-                    Loading scan history...
-                  </td>
-                </tr>
-              ) : filteredScans.length ===
-                0 ? (
-                <tr>
-                  <td
-                    colSpan="6"
-                    className="history-empty"
-                  >
-                    No scan records found.
-                  </td>
-                </tr>
-              ) : (
-                filteredScans.map(
-                  (scan) => {
-                    const id =
-                      getScanId(scan);
+            <select
+              value={filter}
+              onChange={(event) =>
+                setFilter(event.target.value)
+              }
+            >
+              <option value="All">All</option>
+              <option value="Critical">Critical</option>
+              <option value="High Risk">High Risk</option>
+              <option value="Medium Risk">Medium Risk</option>
+              <option value="Low Risk">Low Risk</option>
+            </select>
+          </div>
 
-                    const level =
-                      getSecurityLevel(
-                        scan
-                      );
+          {/* TABLE */}
+          <div className="history-card">
+            <div className="history-table-wrapper">
+              <table className="history-table">
+                <thead>
+                  <tr>
+                    <th>Date & Time</th>
+                    <th>AWS Account</th>
+                    <th>Posture Score</th>
+                    <th>Risk Points</th>
+                    <th>Security Level</th>
+                    <th>Coverage</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
 
-                    return (
-                      <tr
-                        key={id}
-                      >
-                        <td>
-                          {getScanDate(
-                            scan
-                          )}
-                        </td>
+                <tbody>
+                  {loading ? (
+                    <tr>
+                      <td colSpan="7" className="history-empty">
+                        Loading scan history...
+                      </td>
+                    </tr>
+                  ) : filteredScans.length === 0 ? (
+                    <tr>
+                      <td colSpan="7" className="history-empty">
+                        No scan records found.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredScans.map((scan) => {
+                      const id = getScanId(scan);
+                      const level = getSecurityLevel(scan);
 
-                        <td>
-                          <strong>
-                            {getAccount(
-                              scan
-                            )}
-                          </strong>
-                        </td>
-
-                        <td>
-                          <strong className="risk-score">
-                            {getRiskScore(
-                              scan
-                            )}
-                          </strong>
-                        </td>
-
-                        <td>
-                          <span
-                            className={`security-level ${String(
-                              level
-                            )
-                              .toLowerCase()
-                              .replace(
-                                /\s+/g,
-                                "-"
-                              )}`}
-                          >
-                            {level}
-                          </span>
-                        </td>
-
-                        <td>
-                          {(() => {
-                            const badge = getCoverageBadge(scan.coverage);
-                            return (
+                      return (
+                        <tr key={id}>
+                          <td>
+                            {getScanDate(scan)}
+                            <div style={{ marginTop: "4px" }}>
                               <span
-                                style={{
-                                  display: "inline-block",
-                                  padding: "2px 8px",
-                                  borderRadius: "4px",
-                                  fontSize: "12px",
-                                  fontWeight: "600",
-                                  backgroundColor: badge.bg,
-                                  color: badge.color,
-                                  border: badge.border,
-                                }}
+                                className={`scan-trigger-badge ${scan?.trigger === "continuous_monitor" ? "is-scheduled" : "is-manual"}`}
                               >
-                                {badge.label}
+                                {scan?.trigger === "continuous_monitor" ? "Scheduled" : "On-Demand"}
                               </span>
-                            );
-                          })()}
-                        </td>
+                            </div>
+                          </td>
+                          <td><strong>{getAccount(scan)}</strong></td>
+                          <td>
+                            <strong className="posture-score" style={{ color: "#10b981" }}>
+                              {getPostureScore(scan)}
+                            </strong>
+                          </td>
+                          <td>
+                            <strong className="risk-score">
+                              {getRiskScore(scan)}
+                            </strong>
+                          </td>
+                          <td>
+                            <span
+                              className={`security-level ${String(level).toLowerCase().replace(/\s+/g, "-")}`}
+                            >
+                              {level}
+                            </span>
+                          </td>
+                          <td>
+                            {(() => {
+                              const badge = getCoverageBadge(scan.coverage);
+                              return (
+                                <span
+                                  style={{
+                                    display: "inline-block",
+                                    padding: "2px 8px",
+                                    borderRadius: "4px",
+                                    fontSize: "12px",
+                                    fontWeight: "600",
+                                    backgroundColor: badge.bg,
+                                    color: badge.color,
+                                    border: badge.border,
+                                  }}
+                                >
+                                  {badge.label}
+                                </span>
+                              );
+                            })()}
+                          </td>
+                          <td>
+                            <div className="history-actions">
+                              <button
+                                className="inspect-button"
+                                onClick={() => inspectScan(scan)}
+                              >
+                                ◉ Inspect
+                              </button>
+                              <button
+                                className="delete-button"
+                                onClick={() => deleteScan(id)}
+                              >
+                                🗑 Delete
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
 
-                        <td>
-                          <div className="history-actions">
+      {/* TAB 2: CONFIGURATION DRIFT */}
+      {activeTab === "drift" && (
+        <>
+          {/* DRIFT TOOLBAR */}
+          <div className="history-toolbar">
+            <input
+              type="text"
+              value={driftSearch}
+              onChange={(e) => setDriftSearch(e.target.value)}
+              placeholder="Filter by Resource ID, Account ID, or Resource Type..."
+            />
+
+            <select
+              value={driftFilterType}
+              onChange={(e) => setDriftFilterType(e.target.value)}
+            >
+              <option value="ALL">All Resource Types</option>
+              <option value="S3">S3</option>
+              <option value="EC2">EC2</option>
+              <option value="IAM">IAM</option>
+              <option value="RDS">RDS</option>
+              <option value="VPC">VPC</option>
+              <option value="CLOUDTRAIL">CloudTrail</option>
+            </select>
+
+            <select
+              value={driftFilterEvent}
+              onChange={(e) => setDriftFilterEvent(e.target.value)}
+            >
+              <option value="ALL">All Event Types</option>
+              <option value="MODIFIED">MODIFIED (Drift)</option>
+              <option value="ADDED">ADDED (New Resource)</option>
+              <option value="REMOVED">REMOVED (Deleted)</option>
+            </select>
+          </div>
+
+          {/* DRIFT TABLE */}
+          <div className="history-card">
+            <div className="history-table-wrapper">
+              <table className="history-table">
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Resource Type</th>
+                    <th>Resource ID</th>
+                    <th>AWS Account</th>
+                    <th>Drift Event</th>
+                    <th>Findings Detected</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {driftLoading ? (
+                    <tr>
+                      <td colSpan="7" className="history-empty">
+                        Loading configuration drift events...
+                      </td>
+                    </tr>
+                  ) : filteredDriftEvents.length === 0 ? (
+                    <tr>
+                      <td colSpan="7" className="history-empty">
+                        No configuration drift events recorded yet. Run consecutive scans to detect resource changes.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredDriftEvents.map((evt) => {
+                      const eventType = String(evt?.event_type || "MODIFIED").toUpperCase();
+                      const eventClass =
+                        eventType === "ADDED"
+                          ? "drift-badge-added"
+                          : eventType === "REMOVED"
+                          ? "drift-badge-removed"
+                          : "drift-badge-modified";
+                      const findingsCount = Array.isArray(evt?.findings_detected)
+                        ? evt.findings_detected.length
+                        : 0;
+
+                      return (
+                        <tr key={evt?._id || `${evt?.resource_type}-${evt?.resource_id}-${evt?.timestamp}`}>
+                          <td>{evt?.timestamp ? new Date(evt.timestamp).toLocaleString() : "—"}</td>
+                          <td>
+                            <span className="drift-res-type">{evt?.resource_type || "UNKNOWN"}</span>
+                          </td>
+                          <td style={{ fontFamily: "monospace", fontSize: "12px" }}>
+                            {evt?.resource_id || "—"}
+                          </td>
+                          <td><strong>{evt?.aws_account_id || "—"}</strong></td>
+                          <td>
+                            <span className={`drift-badge ${eventClass}`}>{eventType}</span>
+                          </td>
+                          <td>
+                            {findingsCount > 0 ? (
+                              <span className="drift-findings-pill">{findingsCount} finding(s)</span>
+                            ) : (
+                              <span style={{ color: "var(--text-muted)", fontSize: "12px" }}>None</span>
+                            )}
+                          </td>
+                          <td>
                             <button
                               className="inspect-button"
-                              onClick={() =>
-                                inspectScan(
-                                  scan
-                                )
-                              }
+                              onClick={() => setSelectedDriftEvent(evt)}
                             >
-                              ◉ Inspect
+                              ◉ View Diff
                             </button>
-
-                            <button
-                              className="delete-button"
-                              onClick={() =>
-                                deleteScan(
-                                  id
-                                )
-                              }
-                            >
-                              🗑 Delete
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  }
-                )
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* ========================================================
           INSPECTION MODAL
@@ -721,10 +900,22 @@ function History() {
 
               <div>
                 <span>
-                  Risk Score
+                  Posture Score
                 </span>
 
-                <strong>
+                <strong style={{ color: "#10b981" }}>
+                  {getPostureScore(
+                    selectedScan
+                  )} / 100
+                </strong>
+              </div>
+
+              <div>
+                <span>
+                  Risk Points
+                </span>
+
+                <strong style={{ color: "#ef4444" }}>
                   {getRiskScore(
                     selectedScan
                   )}
@@ -766,6 +957,18 @@ function History() {
                   }}
                 >
                   {getCoverageBadge(selectedScan?.coverage).label}
+                </strong>
+              </div>
+
+              <div>
+                <span>
+                  Trigger
+                </span>
+
+                <strong style={{ color: selectedScan?.trigger === "continuous_monitor" ? "#38bdf8" : "var(--text-primary)" }}>
+                  {selectedScan?.trigger === "continuous_monitor"
+                    ? "Scheduled Monitoring"
+                    : "On-Demand Scan"}
                 </strong>
               </div>
             </div>
@@ -1051,6 +1254,56 @@ function History() {
                 </div>
               )}
 
+            {/* RESOURCE CONFIGURATION SNAPSHOTS */}
+            <div className="scan-snapshots-section" style={{ marginTop: "16px", padding: "16px", background: "var(--bg-elevated)", borderRadius: "var(--radius-lg)", border: "1px solid var(--border-default)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+                <h3 style={{ fontSize: "12px", fontWeight: "700", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.05em", margin: 0 }}>
+                  Configuration Snapshots ({scanSnapshots.length})
+                </h3>
+                {snapshotsLoading && (
+                  <span style={{ fontSize: "11px", color: "var(--text-secondary)" }}>
+                    Loading snapshots...
+                  </span>
+                )}
+              </div>
+              {scanSnapshots.length === 0 && !snapshotsLoading ? (
+                <p style={{ fontSize: "12px", color: "var(--text-muted)", margin: 0 }}>
+                  No configuration drift snapshots were recorded for this scan.
+                </p>
+              ) : (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px" }}>
+                  {scanSnapshots.slice(0, 12).map((snap, sIdx) => (
+                    <div
+                      key={snap?._id || snap?.resource_id || sIdx}
+                      style={{
+                        padding: "10px",
+                        borderRadius: "var(--radius-md)",
+                        background: "rgba(255, 255, 255, 0.03)",
+                        border: "1px solid var(--border-subtle)",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px" }}>
+                        <span style={{ fontSize: "10px", fontWeight: "700", color: "var(--accent-primary)", textTransform: "uppercase" }}>
+                          {snap?.resource_type || "RESOURCE"}
+                        </span>
+                        <span style={{ fontSize: "10px", color: "var(--text-muted)" }}>
+                          {snap?.region || "global"}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: "12px", fontFamily: "monospace", color: "var(--text-bright)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {snap?.resource_id || "—"}
+                      </div>
+                    </div>
+                  ))}
+                  {scanSnapshots.length > 12 && (
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", padding: "10px", fontSize: "11px", color: "var(--text-muted)" }}>
+                      +{scanSnapshots.length - 12} more snapshots recorded
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* FOOTER */}
             <div className="scan-detail-footer">
               <button
@@ -1058,6 +1311,136 @@ function History() {
                 onClick={() =>
                   setSelectedScan(null)
                 }
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================
+          DRIFT DIFF MODAL
+      ======================================================== */}
+      {selectedDriftEvent && (
+        <div
+          className="scan-detail-modal-overlay"
+          onClick={() => setSelectedDriftEvent(null)}
+        >
+          <div
+            className="scan-detail-modal"
+            style={{ maxWidth: "860px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="scan-detail-header">
+              <h2>Configuration Drift Inspection</h2>
+              <button
+                className="modal-close-button"
+                onClick={() => setSelectedDriftEvent(null)}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="scan-detail-summary">
+              <div>
+                <span>Resource Type</span>
+                <strong>{selectedDriftEvent?.resource_type || "—"}</strong>
+              </div>
+              <div>
+                <span>Resource ID</span>
+                <strong style={{ fontFamily: "monospace", fontSize: "12px" }}>
+                  {selectedDriftEvent?.resource_id || "—"}
+                </strong>
+              </div>
+              <div>
+                <span>AWS Account</span>
+                <strong>{selectedDriftEvent?.aws_account_id || "—"}</strong>
+              </div>
+              <div>
+                <span>Event Type</span>
+                <strong style={{ color: selectedDriftEvent?.event_type === "ADDED" ? "#10b981" : selectedDriftEvent?.event_type === "REMOVED" ? "#ef4444" : "#f59e0b" }}>
+                  {selectedDriftEvent?.event_type || "MODIFIED"}
+                </strong>
+              </div>
+              <div>
+                <span>Timestamp</span>
+                <strong>{selectedDriftEvent?.timestamp ? new Date(selectedDriftEvent.timestamp).toLocaleString() : "—"}</strong>
+              </div>
+            </div>
+
+            {/* STATE DIFF VIEWER */}
+            <div style={{ marginTop: "20px" }}>
+              <h3 style={{ fontSize: "13px", fontWeight: "700", color: "var(--text-bright)", marginBottom: "12px" }}>
+                STATE CONFIGURATION COMPARISON
+              </h3>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
+                <div>
+                  <div style={{ fontSize: "11px", fontWeight: "700", color: "var(--text-muted)", textTransform: "uppercase", marginBottom: "6px" }}>
+                    Baseline State (Previous)
+                  </div>
+                  <pre
+                    style={{
+                      margin: 0,
+                      padding: "12px",
+                      background: "rgba(0, 0, 0, 0.4)",
+                      border: "1px solid var(--border-default)",
+                      borderRadius: "var(--radius-md)",
+                      fontSize: "11px",
+                      lineHeight: "1.5",
+                      color: "#94a3b8",
+                      overflow: "auto",
+                      maxHeight: "320px",
+                    }}
+                  >
+                    {JSON.stringify(selectedDriftEvent?.before_state ?? "No previous state (NEW)", null, 2)}
+                  </pre>
+                </div>
+                <div>
+                  <div style={{ fontSize: "11px", fontWeight: "700", color: "var(--text-muted)", textTransform: "uppercase", marginBottom: "6px" }}>
+                    Observed State (Current)
+                  </div>
+                  <pre
+                    style={{
+                      margin: 0,
+                      padding: "12px",
+                      background: "rgba(0, 0, 0, 0.4)",
+                      border: "1px solid var(--border-default)",
+                      borderRadius: "var(--radius-md)",
+                      fontSize: "11px",
+                      lineHeight: "1.5",
+                      color: "#38bdf8",
+                      overflow: "auto",
+                      maxHeight: "320px",
+                    }}
+                  >
+                    {JSON.stringify(selectedDriftEvent?.after_state ?? "Resource removed (DELETED)", null, 2)}
+                  </pre>
+                </div>
+              </div>
+            </div>
+
+            {/* FINDINGS DETECTED */}
+            {Array.isArray(selectedDriftEvent?.findings_detected) && selectedDriftEvent.findings_detected.length > 0 && (
+              <div style={{ marginTop: "20px" }}>
+                <h3 style={{ fontSize: "13px", fontWeight: "700", color: "var(--text-bright)", marginBottom: "8px" }}>
+                  FINDINGS GENERATED BY THIS DRIFT ({selectedDriftEvent.findings_detected.length})
+                </h3>
+                <div className="finding-list">
+                  {selectedDriftEvent.findings_detected.map((f, i) => (
+                    <div key={i} className="finding-item">
+                      <span className="finding-severity severity-high">DRIFT</span>
+                      <span className="finding-title">{typeof f === "string" ? f : f?.issue || f?.title || JSON.stringify(f)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="scan-detail-footer">
+              <button
+                className="close-details-button"
+                onClick={() => setSelectedDriftEvent(null)}
               >
                 Close
               </button>

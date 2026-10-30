@@ -354,6 +354,29 @@
   color: var(--rem-amber);
 }
 
+.finding-remediation__structured-rec {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px dashed var(--rem-border);
+  padding-top: 10px;
+}
+
+.finding-remediation__rec-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.finding-remediation__ai-pre {
+  white-space: pre-line;
+  font-family: inherit;
+  background: rgba(0, 0, 0, 0.2);
+  padding: 6px 8px;
+  border-radius: 4px;
+  border-left: 2px solid var(--rem-green);
+}
+
 .finding-remediation__role-note {
   margin: 9px 0 0;
   color: var(--rem-muted);

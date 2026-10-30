@@ -22,7 +22,7 @@ from app.models.audit_log import (
     RESULT_FAILURE,
     RESULT_SUCCESS,
 )
-from app.models.aws_account import get_account
+from app.models.aws_account import get_account, ensure_external_id
 from app.services.audit_log_service import record_event
 from app.services.aws_connection import (
     AWS_CONFIG,
@@ -706,9 +706,13 @@ def execute_s3_bucket_action(
             message="AWS account is missing configured role_arn.",
         )
 
+    external_id = _safe_string(aws_account.get("external_id")) or None
+    if not external_id:
+        external_id = ensure_external_id(clean_account_id, aws_account.get("organization_id"))
+
     # 6. Assume IAM role & Verify Account Identity
     try:
-        session = assume_aws_role(role_arn, region=region or "us-east-1")
+        session = assume_aws_role(role_arn, region=region or "us-east-1", external_id=external_id)
     except Exception as assume_err:
         logger.warning(
             "S3 control role assumption failed account_id=%s: %s",

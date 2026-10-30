@@ -1,9 +1,26 @@
 import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, FileText, Loader2, Play } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Cloud,
+  FileText,
+  Globe,
+  Loader2,
+  Play,
+  ShieldCheck,
+} from "lucide-react";
 
 import "./EnterpriseHeader.css";
 import api from "../services/api";
+import ScanProgressModal from "./ScanProgressModal";
+import {
+  createScanJob,
+  getScanJobProgress,
+  setActiveScanJob,
+  getActiveScanJob,
+  clearActiveScanJob,
+} from "../services/scanJobService.js";
 
 function EnterpriseHeader({
   onRefresh,
@@ -11,15 +28,30 @@ function EnterpriseHeader({
   lastScan,
   isScanning = false,
   lastScanStatus = "completed",
+  awsRegion,
+  accountName,
 }) {
   const navigate = useNavigate();
 
   const [showScanner, setShowScanner] = useState(false);
+  const [activeJobId, setActiveJobId] = useState(null);
+  const [scanProgress, setScanProgress] = useState(null);
   const [scanStatus, setScanStatus] = useState("queued");
   const [scanError, setScanError] = useState("");
   const [startingScan, setStartingScan] = useState(false);
 
   const pollingRef = useRef(null);
+
+  // Browser refresh recovery
+  useEffect(() => {
+    const active = getActiveScanJob();
+    if (active && active.jobId) {
+      setActiveJobId(active.jobId);
+      setShowScanner(true);
+      startPolling(active.jobId);
+    }
+    return () => stopPolling();
+  }, []);
 
   // ==========================================================
   // STOP POLLING
@@ -38,16 +70,15 @@ function EnterpriseHeader({
 
   const checkScanJob = async (jobId) => {
     try {
-      const response = await api.get(`/scan-jobs/${jobId}`);
+      const progressData = await getScanJobProgress(jobId);
 
-      const job = response.data?.job;
-
-      if (!job) {
-        console.warn("[SCAN JOB] No job returned");
+      if (!progressData) {
+        console.warn("[SCAN JOB] No progress returned");
         return;
       }
 
-      const status = job.status || "queued";
+      setScanProgress(progressData);
+      const status = (progressData.job_status || progressData.status || "queued").toLowerCase();
 
       console.log("[SCAN JOB STATUS]", status);
 
@@ -59,6 +90,7 @@ function EnterpriseHeader({
 
       if (status === "completed") {
         stopPolling();
+        clearActiveScanJob();
 
         setScanStatus("completed");
         setStartingScan(false);
@@ -76,12 +108,13 @@ function EnterpriseHeader({
 
       if (status === "failed") {
         stopPolling();
+        clearActiveScanJob();
 
         setScanStatus("failed");
         setStartingScan(false);
 
         const message =
-          job.error_message ||
+          progressData.error_message ||
           "AWS Security Scan Failed.";
 
         setScanError(message);
@@ -199,20 +232,15 @@ function EnterpriseHeader({
         "[START SCAN] Creating scan job..."
       );
 
-      const response =
-        await api.post(
-          `/scan-jobs?account_id=${encodeURIComponent(
-            accountId
-          )}`
-        );
+      const response = await createScanJob(accountId);
 
       console.log(
         "[START SCAN] Scan job response:",
-        response.data
+        response
       );
 
       const job =
-        response.data?.job;
+        response?.job;
 
       const jobId =
         job?._id;
@@ -222,6 +250,10 @@ function EnterpriseHeader({
           "Scan job ID was not returned by the server."
         );
       }
+
+      setActiveJobId(jobId);
+      setActiveScanJob(jobId, accountId);
+      setScanError("");
 
       console.log(
         "[START SCAN] Job ID:",
@@ -294,7 +326,7 @@ function EnterpriseHeader({
       link.href = url;
 
       link.download =
-        "CloudGuardAI_Security_Report.pdf";
+        "CLOUDGAURD_Security_Report.pdf";
 
       document.body.appendChild(link);
 
@@ -393,6 +425,11 @@ function EnterpriseHeader({
 
           {/* HEADER TITLE */}
           <div className="header-title">
+            <div className="header-eyebrow">
+              <ShieldCheck size={14} aria-hidden="true" />
+              <span>ENTERPRISE CLOUD POSTURE</span>
+            </div>
+
             <h1>
               Cloud Security Overview
             </h1>
@@ -417,7 +454,7 @@ function EnterpriseHeader({
                   <AlertTriangle size={13} />
                   <span>Last scan partial &bull; {lastScan}</span>
                 </span>
-              ) : lastScan && lastScan !== "Never" ? (
+              ) : lastScan && lastScan !== "Never" && lastScan !== "Unavailable" ? (
                 <span className="scan-badge is-success">
                   <CheckCircle2 size={13} />
                   <span>Last successful scan: {lastScan}</span>
@@ -427,6 +464,29 @@ function EnterpriseHeader({
                   <span>No scans recorded yet</span>
                 </span>
               )}
+
+              {awsRegion && (
+                <span className="scan-badge is-region" title={`Monitored AWS Region: ${awsRegion}`}>
+                  <Globe size={13} aria-hidden="true" />
+                  <span>Region: {awsRegion}</span>
+                </span>
+              )}
+
+              <span
+                className={`scan-badge ${awsConnected ? "is-connected" : "is-disconnected"}`}
+                title={awsConnected ? "AWS Account Linked" : "No AWS Account Connected"}
+              >
+                <Cloud size={13} aria-hidden="true" />
+                <span>{awsConnected ? (accountName || "AWS Connected") : "AWS Not Connected"}</span>
+              </span>
+
+              <span
+                className="scan-badge is-monitoring"
+                title="Continuous Security Monitoring Active (30m interval)"
+              >
+                <span className="monitoring-dot" aria-hidden="true" />
+                <span>Continuous Monitoring (30m)</span>
+              </span>
             </div>
           </div>
 
@@ -463,142 +523,17 @@ function EnterpriseHeader({
       {/* ======================================================
           SCAN MODAL
       ====================================================== */}
-
-      {showScanner && (
-        <div className="scan-overlay">
-
-          <div className="scan-modal">
-
-            <h2>
-              CloudGuardAI Enterprise Scanner
-            </h2>
-
-            <p>
-              {scanStatus === "queued"
-                ? "Scan job queued. Waiting for worker..."
-                : scanStatus === "running"
-                ? "AWS security scan is running..."
-                : scanStatus === "retrying"
-                ? "Scan is being retried..."
-                : scanStatus === "completed"
-                ? "AWS security scan completed."
-                : scanStatus === "failed"
-                ? "AWS security scan failed."
-                : "Preparing security scan..."}
-            </p>
-
-            {/* PROGRESS BAR */}
-
-            <div className={`progress-bar ${scanStatus === "running" || scanStatus === "retrying" ? "is-indeterminate" : ""}`}>
-
-              <div
-                className={`progress-fill ${scanStatus === "running" || scanStatus === "retrying" ? "progress-pulse" : ""}`}
-                style={{
-                  width:
-                    scanStatus === "completed"
-                      ? "100%"
-                      : scanStatus === "failed"
-                      ? "100%"
-                      : scanStatus === "running" || scanStatus === "retrying"
-                      ? "100%"
-                      : "0%",
-                }}
-              />
-
-            </div>
-
-            {/* PROGRESS STATUS */}
-
-            <div className="progress-text">
-
-              {scanStatus === "completed"
-                ? "Scan Completed"
-                : scanStatus === "running"
-                ? "Discovering cloud resources & evaluating security rules..."
-                : scanStatus === "retrying"
-                ? "Retrying scan operation..."
-                : scanStatus === "failed"
-                ? "Scan Failed"
-                : "Job Queued"}
-
-            </div>
-
-            {/* STATUS */}
-
-            <div className="scan-status">
-              Status:{" "}
-              <strong>
-                {scanStatus.toUpperCase()}
-              </strong>
-            </div>
-
-            {/* ERROR */}
-
-            {scanStatus === "failed" &&
-              scanError && (
-                <div
-                  style={{
-                    marginTop: "15px",
-                    padding: "12px",
-                    borderRadius: "8px",
-                    background:
-                      "rgba(239, 68, 68, 0.12)",
-                    color: "#fca5a5",
-                    fontSize: "14px",
-                  }}
-                >
-                  {scanError}
-                </div>
-              )}
-
-            {/* SUCCESS */}
-
-            {scanStatus === "completed" && (
-              <div className="scan-success">
-
-                <h3>
-                  Scan Completed Successfully
-                </h3>
-
-                <p>
-                  Security findings have been
-                  updated.
-                </p>
-
-                <button
-                  type="button"
-                  onClick={viewResults}
-                  className="close-btn"
-                >
-                  View Results
-                </button>
-
-              </div>
-            )}
-
-            {/* FAILED */}
-
-            {scanStatus === "failed" && (
-              <div className="scan-success">
-
-                <h3>
-                  Scan Failed
-                </h3>
-
-                <button
-                  type="button"
-                  onClick={closeScanner}
-                  className="close-btn"
-                >
-                  Close
-                </button>
-
-              </div>
-            )}
-
-          </div>
-        </div>
-      )}
+      <ScanProgressModal
+        open={showScanner}
+        jobId={activeJobId}
+        progress={scanProgress}
+        status={scanStatus}
+        completed={scanStatus === "completed"}
+        error={scanError}
+        onClose={closeScanner}
+        onComplete={viewResults}
+        onRetry={startScan}
+      />
     </>
   );
 }

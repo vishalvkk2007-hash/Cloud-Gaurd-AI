@@ -3,6 +3,8 @@ import "./ExecutiveSummary.css";
 function ExecutiveSummary({ dashboard }) {
 
   const riskScore =
+    dashboard?.latest_posture_score ??
+    dashboard?.posture_score ??
     dashboard?.ai_risk_score ??
     dashboard?.risk_score ??
     75;
@@ -62,7 +64,7 @@ function ExecutiveSummary({ dashboard }) {
         <div className="metric-box">
 
           <span>
-            AI Risk Score
+            Security Posture Score
           </span>
 
           <strong>
@@ -70,7 +72,7 @@ function ExecutiveSummary({ dashboard }) {
           </strong>
 
           <small>
-            Security Intelligence Score
+            Security Intelligence Score (/100)
           </small>
 
         </div>

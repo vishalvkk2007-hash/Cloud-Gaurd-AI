@@ -4,19 +4,19 @@ function DashboardCards({ dashboard, accounts = [], hasScanData = false }) {
 
   const cards = [
     {
-      title: "Risk Score",
-      value: hasScanData ? dashboard?.latest_risk_score ?? "—" : "—",
+      title: "Posture Score",
+      value: hasScanData ? (dashboard?.latest_posture_score ?? dashboard?.latest_risk_score ?? "—") : "—",
       icon: "◉",
       color: "#34d399",
-      status: "Moderate Risk",
+      status: "Infrastructure Posture",
       update: hasScanData ? "From last completed scan" : "No scan data",
     },
     {
-      title: "Average Risk",
-      value: hasScanData ? dashboard?.average_risk_score ?? "—" : "—",
+      title: "Average Posture",
+      value: hasScanData ? (dashboard?.average_posture_score ?? dashboard?.average_risk_score ?? "—") : "—",
       icon: "↗",
-      color: "#f97316",
-      status: "Last 30 Days",
+      color: "#34d399",
+      status: "Historical Average",
       update: hasScanData ? "Historical scan average" : "No scan data",
     },
     {

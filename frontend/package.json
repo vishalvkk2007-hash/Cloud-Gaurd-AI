@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test --test-concurrency=1 src/pages/findingsService.test.mjs src/pages/scanJobService.test.mjs src/pages/graphLayout.test.mjs src/tests/e2e_integration.test.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

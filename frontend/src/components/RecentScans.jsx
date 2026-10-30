@@ -49,7 +49,7 @@ function RecentScans({ dashboard }) {
             <thead>
               <tr>
                 <th>AWS Account</th>
-                <th>Risk Score</th>
+                <th>Posture Score</th>
                 <th>Security Level</th>
                 <th>Scan Time</th>
               </tr>
@@ -61,7 +61,7 @@ function RecentScans({ dashboard }) {
                   <td>{scan.account}</td>
 
                   <td>
-                    <strong>{scan.risk_score}</strong>
+                    <strong>{scan.posture_score ?? scan.risk_score}</strong>
                   </td>
 
                   <td>

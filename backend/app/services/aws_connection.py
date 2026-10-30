@@ -1,3 +1,4 @@
+import os
 import boto3
 
 from botocore.config import Config
@@ -8,7 +9,12 @@ from botocore.exceptions import ClientError, BotoCoreError
 # CONFIGURATION
 # ============================================================
 
-DEFAULT_REGION = "ap-south-1"
+def resolve_default_aws_region() -> str:
+    """Return the configured default AWS region checking environment variables in precedence order."""
+    return os.getenv("DEFAULT_AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "ap-south-1"
+
+
+DEFAULT_REGION = resolve_default_aws_region()
 
 # Production-friendly boto configuration.
 AWS_CONFIG = Config(
@@ -59,6 +65,14 @@ def assume_aws_role(
     if not role_arn.startswith("arn:aws:iam::"):
         raise ValueError("Invalid AWS IAM role ARN.")
 
+    if not external_id or not isinstance(external_id, str) or not external_id.strip():
+        raise ValueError(
+            "AWS ExternalId is required and cannot be empty or whitespace. "
+            "A valid tenant-bound ExternalId is mandatory to guard against Confused Deputy attacks."
+        )
+
+    clean_external_id = external_id.strip()
+
     try:
         # ----------------------------------------------------
         # Base STS client
@@ -78,10 +92,8 @@ def assume_aws_role(
             "RoleArn": role_arn,
             "RoleSessionName": session_name,
             "DurationSeconds": 3600,
+            "ExternalId": clean_external_id,
         }
-
-        if external_id and str(external_id).strip():
-            assume_kwargs["ExternalId"] = str(external_id).strip()
 
         response = sts_client.assume_role(**assume_kwargs)
 
@@ -321,6 +333,9 @@ def verify_aws_role_connection(
     expected_acc = str(expected_account_id or "").strip()
     if not expected_acc or len(expected_acc) != 12 or not expected_acc.isdigit():
         raise ValueError("Invalid AWS account ID. Must be a 12-digit number.")
+
+    if not external_id or not isinstance(external_id, str) or not external_id.strip():
+        raise ValueError("AWS ExternalId is required and cannot be empty or whitespace.")
 
     try:
         session = assume_aws_role(

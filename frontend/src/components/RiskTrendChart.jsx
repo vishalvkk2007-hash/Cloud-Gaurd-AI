@@ -15,15 +15,15 @@ function RiskTrendChart({ dashboard }) {
 
   const data = trend.map((item, index) => ({
     name: `Scan ${index + 1}`,
-    risk: item.risk_score,
+    risk: item.posture_score ?? item.risk_score,
   }));
 
   return (
     <div className="trend-card">
       <div className="trend-header">
         <div>
-          <h2>Risk Trend</h2>
-          <p>Historical risk score across recent scans.</p>
+          <h2>Security Posture Trend</h2>
+          <p>Historical security posture score across recent scans (higher is healthier).</p>
         </div>
       </div>
 
@@ -45,7 +45,7 @@ function RiskTrendChart({ dashboard }) {
           />
 
           <Tooltip
-            formatter={(value) => [`${value}`, "Risk Score"]}
+            formatter={(value) => [`${value} / 100`, "Posture Score"]}
           />
 
           <Line
@@ -67,21 +67,21 @@ function RiskTrendChart({ dashboard }) {
 
       <div className="trend-stats">
         <TrendBox
-          title="Highest"
-          value={dashboard?.highest_risk || 0}
-          color="#ef4444"
+          title="Peak Posture"
+          value={dashboard?.highest_posture_score ?? dashboard?.highest_risk ?? 0}
+          color="#22c55e"
         />
 
         <TrendBox
-          title="Average"
-          value={dashboard?.average_risk_score || 0}
+          title="Average Posture"
+          value={dashboard?.average_posture_score ?? dashboard?.average_risk_score ?? 0}
           color="#34d399"
         />
 
         <TrendBox
-          title="Lowest"
-          value={dashboard?.lowest_risk || 0}
-          color="#22c55e"
+          title="Lowest Posture"
+          value={dashboard?.lowest_posture_score ?? dashboard?.lowest_risk ?? 0}
+          color="#ef4444"
         />
       </div>
     </div>

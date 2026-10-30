@@ -33,19 +33,58 @@ function Reports() {
       });
 
       const url = window.URL.createObjectURL(blob);
-
       const link = document.createElement("a");
       link.href = url;
-      link.download = "CloudGuardAI_Security_Report.pdf";
-
+      link.download = "CLOUDGAURD_Security_Report.pdf";
       document.body.appendChild(link);
       link.click();
-
       link.remove();
       window.URL.revokeObjectURL(url);
     } catch (error) {
       console.error("PDF download failed:", error);
       alert("Failed to download PDF report.");
+    }
+  };
+
+  const downloadJSON = async () => {
+    try {
+      const response = await api.get("/report/json");
+      const blob = new Blob([JSON.stringify(response.data, null, 2)], {
+        type: "application/json",
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "CLOUDGAURD_Security_Report.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("JSON download failed:", error);
+      alert("Failed to export JSON report.");
+    }
+  };
+
+  const downloadCSV = async () => {
+    try {
+      const response = await api.get("/report/csv", {
+        responseType: "blob",
+      });
+      const blob = new Blob([response.data], {
+        type: "text/csv",
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "CLOUDGAURD_Findings.csv";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("CSV download failed:", error);
+      alert("Failed to export CSV findings.");
     }
   };
 
@@ -70,24 +109,40 @@ function Reports() {
           </p>
         </div>
 
-        <button
-          className="download-btn"
-          onClick={downloadPDF}
-        >
-          <Download size={16} /> Download PDF
-        </button>
+        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+          <button
+            className="download-btn"
+            onClick={downloadPDF}
+          >
+            <Download size={16} /> PDF Report
+          </button>
+          <button
+            className="download-btn"
+            style={{ borderColor: "rgba(59, 130, 246, 0.4)", color: "#93c5fd" }}
+            onClick={downloadJSON}
+          >
+            <Download size={16} /> JSON Export
+          </button>
+          <button
+            className="download-btn"
+            style={{ borderColor: "rgba(168, 85, 247, 0.4)", color: "#d8b4fe" }}
+            onClick={downloadCSV}
+          >
+            <Download size={16} /> CSV Findings
+          </button>
+        </div>
       </div>
 
       <div className="report-grid">
         <div className="report-card blue">
-          <h3>Risk Score</h3>
+          <h3>Security Posture</h3>
 
           <h1>
-            {report?.latest_risk_score ?? "—"}
+            {report?.latest_posture_score ?? report?.latest_risk_score ?? "—"}
           </h1>
 
           <p>
-            Current security risk level
+            Infrastructure posture health (/100)
           </p>
         </div>
 
@@ -123,7 +178,7 @@ function Reports() {
 
         <div className="assessment-card">
           <p>
-            CloudGuardAI analysed your AWS environment and generated a
+            CLOUDGAURD analysed your AWS environment and generated a
             complete security posture assessment.
           </p>
 

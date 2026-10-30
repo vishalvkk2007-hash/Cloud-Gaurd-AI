@@ -68,6 +68,7 @@ import {
 } from "./graphLayout.js";
 
 import "./SecurityGraph.css";
+import AttackSimulationPanel from "../components/AttackSimulationPanel";
 
 // ============================================================
 // CONSTANTS & ICONS
@@ -294,7 +295,8 @@ function SecurityGraph() {
           // --------------------------------------------------
 
           setAnalysis(
-            graphData?.analysis ||
+            attackData?.analysis ||
+              graphData?.analysis ||
               summaryData?.analysis ||
               null
           );
@@ -652,7 +654,10 @@ function SecurityGraph() {
     if (canvasRef.current) {
       const rect = canvasRef.current.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        const fitted = fitToViewport(rect.width, rect.height, layout);
+        const fitted = fitToViewport(rect.width, rect.height, layout, {
+          initialView: true,
+          minZoom: 0.72,
+        });
         setZoom(fitted.zoom);
         setPan(fitted.pan);
         setSelectedNode(null);
@@ -671,7 +676,10 @@ function SecurityGraph() {
     if (!canvasRef.current || !layout || layout.nodes.length === 0) return;
     const rect = canvasRef.current.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
-      const fitted = fitToViewport(rect.width, rect.height, layout);
+      const fitted = fitToViewport(rect.width, rect.height, layout, {
+        initialView: true,
+        minZoom: 0.72,
+      });
       setZoom(fitted.zoom);
       setPan(fitted.pan);
     }
@@ -737,7 +745,10 @@ function SecurityGraph() {
 
         const requestAccountId =
           text(overrideAccountId) ||
-          text(accountId);
+          text(accountId) ||
+          text(node?.account_id) ||
+          text(graph?.account_id) ||
+          text(summary?.account_id);
 
         if (!resourceId) {
           setCorrelation(null);
@@ -747,17 +758,12 @@ function SecurityGraph() {
           return;
         }
 
-        // Synthetic topology nodes such as PUBLIC_INTERNET are graph
-        // anchors, not AWS resources owned by an account. They should
-        // remain inspectable without forcing an account lookup.
         const nodeType = getNodeType(node);
-        const syntheticNodeTypes = new Set([
-          "INTERNET",
-          "PUBLIC_INTERNET",
-          "AWS_ACCOUNT",
-        ]);
+        const isInternetNode =
+          nodeType === "INTERNET" || nodeType === "PUBLIC_INTERNET";
 
-        if (syntheticNodeTypes.has(nodeType)) {
+        // AWS_ACCOUNT root node is a container anchor without findings
+        if (nodeType === "AWS_ACCOUNT") {
           setCorrelation({
             status: "topology_only",
             correlation: {
@@ -1177,6 +1183,16 @@ function SecurityGraph() {
             <GitBranch size={15} />
             Full Graph
             <span className="tab-count">{rawNodes.length}</span>
+          </button>
+
+          <button
+            type="button"
+            className={activeTab === "attack-simulation" ? "active" : ""}
+            onClick={() => setActiveTab("attack-simulation")}
+            title="Breach simulation and safe remediation planning"
+          >
+            <Zap size={15} />
+            Simulation & Planning
           </button>
 
         </div>
@@ -1854,6 +1870,13 @@ function SecurityGraph() {
 
                               <path
                                 d={path}
+                                stroke="transparent"
+                                strokeWidth={14}
+                                fill="none"
+                                style={{ pointerEvents: "stroke" }}
+                              />
+                              <path
+                                d={path}
                                 stroke={
                                   isPathEdge ? "#fb7185" : color
                                 }
@@ -2241,6 +2264,10 @@ function SecurityGraph() {
             engineVersion={engineVersion}
           />
         )}
+
+        {!loading && activeTab === "attack-simulation" && (
+          <AttackSimulationPanel accountId={accountId} />
+        )}
       </>
     )}
 
@@ -2523,40 +2550,56 @@ function NodeDetails({
 
         <DetailRow
           label="Service"
-          value={getNodeService(node) || "AWS"}
+          value={
+            type === "INTERNET" || type === "PUBLIC_INTERNET"
+              ? "External Ingress"
+              : getNodeService(node) || "AWS"
+          }
         />
 
         <DetailRow
           label="Account"
-          value={text(
-            node?.account_id ||
-              node?.accountId ||
-              node?.aws_account_id ||
-              node?.awsAccountId ||
-              "—"
-          )}
-          mono
-          canCopy
+          value={
+            type === "INTERNET" || type === "PUBLIC_INTERNET"
+              ? "External Ingress Boundary"
+              : text(
+                  node?.account_id ||
+                    node?.accountId ||
+                    node?.aws_account_id ||
+                    node?.awsAccountId ||
+                    "—"
+                )
+          }
+          mono={type !== "INTERNET" && type !== "PUBLIC_INTERNET"}
+          canCopy={type !== "INTERNET" && type !== "PUBLIC_INTERNET"}
         />
 
         <DetailRow
           label="Region"
-          value={text(
-            node?.region ||
-              node?.metadata?.region ||
-              "—"
-          )}
+          value={
+            type === "INTERNET" || type === "PUBLIC_INTERNET"
+              ? "Global / Ingress"
+              : text(
+                  node?.region ||
+                    node?.metadata?.region ||
+                    "—"
+                )
+          }
         />
 
         <DetailRow
           label="ARN"
-          value={text(
-            node?.resource_arn ||
-              node?.arn ||
-              "—"
-          )}
-          mono
-          canCopy
+          value={
+            type === "INTERNET" || type === "PUBLIC_INTERNET"
+              ? "Not Applicable (External Ingress Node)"
+              : text(
+                  node?.resource_arn ||
+                    node?.arn ||
+                    "—"
+                )
+          }
+          mono={type !== "INTERNET" && type !== "PUBLIC_INTERNET"}
+          canCopy={type !== "INTERNET" && type !== "PUBLIC_INTERNET"}
         />
 
       </div>
@@ -2667,7 +2710,7 @@ function NodeDetails({
             textTransform: "uppercase",
             color: "var(--accent-primary)",
           }}>
-            Correlated
+            {correlation?.is_entry_point ? "Ingress Entry" : "Correlated"}
           </span>
         </div>
 
@@ -2696,21 +2739,41 @@ function NodeDetails({
           </div>
         ) : correlation ? (
           <>
+            {correlation?.is_entry_point && (
+              <div style={{
+                padding: 12,
+                marginBottom: 12,
+                background: "rgba(59, 130, 246, 0.08)",
+                border: "1px solid rgba(59, 130, 246, 0.3)",
+                borderRadius: "var(--radius-sm)",
+              }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 7, color: "#60a5fa", fontSize: 11, fontWeight: 800, marginBottom: 5 }}>
+                  <Cloud size={15} />
+                  <span>EXTERNAL INGRESS ENTRY POINT</span>
+                </div>
+                <p style={{ margin: 0, fontSize: 11, lineHeight: 1.5, color: "var(--text-secondary)" }}>
+                  {correlation?.explanation || "PUBLIC_INTERNET is an ingress entry point, not an internal AWS resource. It anchors 0.0.0.0/0 exposure rules to AWS security groups. Direct vulnerability findings are attached to the exposed target resources."}
+                </p>
+              </div>
+            )}
+
             <div className="drawer-stats-grid">
               <div className="drawer-stat-card">
                 <strong>{number(correlation?.findings?.total)}</strong>
-                <span>Findings</span>
+                <span>{correlation?.is_entry_point ? "Direct findings" : "Findings"}</span>
               </div>
 
               <div className="drawer-stat-card">
-                <strong style={{ color: number(correlation?.findings?.active) > 0 ? "#fb7185" : "inherit" }}>
-                  {number(correlation?.findings?.active)}
+                <strong style={{ color: (number(correlation?.findings?.active) > 0 || number(correlation?.downstream_finding_count) > 0) ? "#fb7185" : "inherit" }}>
+                  {correlation?.is_entry_point
+                    ? number(correlation?.downstream_finding_count, 0)
+                    : number(correlation?.findings?.active)}
                 </strong>
-                <span>Active risk</span>
+                <span>{correlation?.is_entry_point ? "Downstream risk" : "Active risk"}</span>
               </div>
 
               <div className="drawer-stat-card">
-                <strong>{number(correlation?.graph?.verified_related_edge_count)}</strong>
+                <strong>{number(correlation?.graph?.verified_related_edge_count, edges.length)}</strong>
                 <span>Verified edges</span>
               </div>
 
@@ -2745,6 +2808,61 @@ function NodeDetails({
               )}
             </div>
 
+            {/* Exposed Downstream AWS Resources for Entry Point */}
+            {getArray(correlation?.exposed_resources).length > 0 && (
+              <div style={{ marginBottom: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                  <span style={{ fontSize: 11, fontWeight: 800, color: "var(--text-bright)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                    Exposed AWS Resources ({correlation.exposed_resources.length})
+                  </span>
+                  <span style={{ fontSize: 10, color: "var(--accent-primary)", fontWeight: 700 }}>
+                    VERIFIED EXPOSES
+                  </span>
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                  {correlation.exposed_resources.map((res) => {
+                    const targetNode = nodes.find(
+                      (n) => getNodeId(n) === res.node_id || getNodeId(n).endsWith(res.resource_id)
+                    );
+                    return (
+                      <div
+                        key={res.node_id || res.resource_id}
+                        style={{
+                          padding: "9px 12px",
+                          background: "var(--bg-surface)",
+                          border: "1px solid var(--border-subtle)",
+                          borderRadius: "var(--radius-sm)",
+                          cursor: targetNode ? "pointer" : "default",
+                          transition: "border-color 0.15s ease",
+                        }}
+                        onClick={() => targetNode && onSelectNode(targetNode)}
+                        title={targetNode ? `Inspect ${res.resource_name || res.resource_id}` : ""}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <ShieldCheck size={13} style={{ color: "#60a5fa", flexShrink: 0 }} />
+                            <strong style={{ fontSize: 12, color: "var(--text-bright)" }}>
+                              {compact(res.resource_name || res.resource_id, 24)}
+                            </strong>
+                          </div>
+                          <span className={`node-severity ${getSeverityClass(res.highest_severity)}`}>
+                            {res.highest_severity}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", marginTop: 5, fontSize: 10, color: "var(--text-muted)" }}>
+                          <span>{res.node_type} ({res.resource_id})</span>
+                          <span style={{ color: res.active_findings > 0 ? "#fb7185" : "inherit", fontWeight: 700 }}>
+                            {res.active_findings} active finding(s) →
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Direct findings list */}
             {getArray(correlation?.findings?.items).slice(0, 4).map((finding) => (
               <div
                 key={text(finding?.finding_id || finding?.database_id)}
@@ -2765,11 +2883,43 @@ function NodeDetails({
               </div>
             ))}
 
-            {getArray(correlation?.findings?.items).length === 0 && (
-              <div style={{ padding: 12, borderRadius: "var(--radius-sm)", background: "var(--bg-surface)", color: "var(--text-muted)", fontSize: 11, border: "1px solid var(--border-subtle)" }}>
-                No findings are currently correlated with this resource.
-              </div>
-            )}
+            {/* Downstream findings on exposed resources if direct findings is 0 */}
+            {getArray(correlation?.findings?.items).length === 0 &&
+              getArray(correlation?.downstream_findings).length > 0 && (
+                <div style={{ marginBottom: 12 }}>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: "var(--text-secondary)", marginBottom: 8, textTransform: "uppercase" }}>
+                    Downstream Vulnerabilities on Exposed SGs ({correlation.downstream_findings.length})
+                  </div>
+                  {getArray(correlation.downstream_findings).slice(0, 4).map((finding) => (
+                    <div
+                      key={text(finding?.finding_id || finding?.database_id)}
+                      className="drawer-finding-card"
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                        <strong style={{ fontSize: 12, lineHeight: 1.35, color: "var(--text-bright)" }}>
+                          {compact(finding?.issue || finding?.description || "Security finding", 28)}
+                        </strong>
+                        <span className={`node-severity ${getSeverityClass(finding?.severity)}`}>
+                          {text(finding?.severity, "LOW")}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 7, fontSize: 10, color: "var(--text-muted)" }}>
+                        <span>{text(finding?.resource, "Resource")}</span>
+                        <span>{text(finding?.finding_id, "Finding")}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+            {getArray(correlation?.findings?.items).length === 0 &&
+              getArray(correlation?.downstream_findings).length === 0 && (
+                <div style={{ padding: 12, borderRadius: "var(--radius-sm)", background: "var(--bg-surface)", color: "var(--text-muted)", fontSize: 11, border: "1px solid var(--border-subtle)" }}>
+                  {correlation?.is_entry_point
+                    ? "0 direct vulnerabilities on ingress entry node. See exposed downstream security groups above for active findings."
+                    : "No findings are currently correlated with this resource."}
+                </div>
+              )}
 
             {getArray(correlation?.remediations?.items).length > 0 && (
               <div style={{ marginTop: 10, padding: 11, borderRadius: "var(--radius-sm)", background: "rgba(86, 230, 181, 0.08)", border: "1px solid rgba(86, 230, 181, 0.25)", fontSize: 11, color: "var(--accent-bright)" }}>
@@ -2796,7 +2946,7 @@ function NodeDetails({
                 <ExternalLink size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
                 View Findings
               </button>
-              {correlation?.correlation?.remediation_available && (
+              {(correlation?.correlation?.remediation_available || correlation?.is_entry_point) && (
                 <button
                   type="button"
                   onClick={onOpenRemediation}
@@ -2854,16 +3004,6 @@ function NodeDetails({
                     if (onSelectNode) {
                       onSelectNode(related);
                     }
-                  }}
-                  style={{
-                    width: "100%",
-                    textAlign: "left",
-                    border: "1px solid #e2e8f0",
-                    background: "#fff",
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 10,
                   }}
                   title="Open resource security context"
                 >
@@ -3382,116 +3522,231 @@ function AttackPathsPanel({
   analysis,
   engineVersion,
 }) {
-  const noPathReason =
-    text(
-      analysis?.analysis_state ||
-        "NO_COMPLETE_VERIFIED_ATTACK_PATH"
-    );
+  const zeroCategory = analysis?.zero_path_category || "GENUINELY_ABSENT";
+  const zeroReason =
+    text(analysis?.zero_path_reason) ||
+    text(analysis?.analysis_state) ||
+    "NO_COMPLETE_VERIFIED_ATTACK_PATH";
+  const zeroExplanation =
+    analysis?.zero_path_explanation ||
+    "CloudGuardAI found no complete evidence-backed attack chain in the current AWS topology.";
+  const breakPoint = analysis?.topology_break_point;
+  const stages = analysis?.evidence_stages || {};
+
+  const getCategoryMeta = (cat) => {
+    switch (cat) {
+      case "INCOMPLETE_TOPOLOGY":
+        return {
+          label: "Incomplete Topology Chain",
+          badgeClass: "badge-topology",
+          Icon: AlertTriangle,
+          color: "#f59e0b",
+        };
+      case "MISSING_EVIDENCE":
+        return {
+          label: "Missing Evidence / Scan Incomplete",
+          badgeClass: "badge-evidence",
+          Icon: Info,
+          color: "#38bdf8",
+        };
+      case "GENUINELY_ABSENT":
+      default:
+        return {
+          label: "Secure Boundary Verified",
+          badgeClass: "badge-secure",
+          Icon: ShieldCheck,
+          color: "#56e6b5",
+        };
+    }
+  };
+
+  const catMeta = getCategoryMeta(zeroCategory);
+  const CatIcon = catMeta.Icon;
 
   return (
     <section className="attack-paths-panel">
-
       <div className="attack-paths-header">
-
         <div>
-
-          <span className="panel-eyebrow">
-            DETERMINISTIC ANALYSIS
-          </span>
-
-          <h2>
-            Verified Attack Paths
-          </h2>
-
+          <span className="panel-eyebrow">DETERMINISTIC ANALYSIS</span>
+          <h2>Verified Attack Paths</h2>
           <p>
-            Attack paths are only reported when
-            CloudGuardAI can prove the required
-            relationship chain from AWS evidence.
+            Attack paths are only reported when CloudGuardAI can prove the required
+            relationship chain from verified AWS evidence.
           </p>
-
         </div>
-
 
         <div className="attack-engine-badge">
           Engine {engineVersion}
         </div>
-
       </div>
 
-
-      {attackPaths.length ===
-      0 ? (
-
-        <div className="attack-empty">
-
-          <div className="attack-empty-icon">
-            <ShieldCheck
-              size={31}
-            />
+      {attackPaths.length === 0 ? (
+        <div className="zero-path-diagnostics-container">
+          <div className="zero-path-hero">
+            <div className={`zero-path-hero-icon ${catMeta.badgeClass}`}>
+              <CatIcon size={30} />
+            </div>
+            <div className="zero-path-hero-content">
+              <div className="zero-path-meta-row">
+                <span className={`zero-path-cat-badge ${catMeta.badgeClass}`}>
+                  {catMeta.label}
+                </span>
+                <span className="zero-path-reason-code">{zeroReason}</span>
+              </div>
+              <h3 className="zero-path-title">
+                {zeroCategory === "INCOMPLETE_TOPOLOGY"
+                  ? "Broken Attack Chain: No Path to Elevated Privileges"
+                  : zeroCategory === "MISSING_EVIDENCE"
+                  ? "Missing Evidence or Incomplete Discovery"
+                  : "Zero Qualifying Attack Paths Detected"}
+              </h3>
+              <p className="zero-path-explanation-lead">{zeroExplanation}</p>
+            </div>
           </div>
 
-          <h3>
-            No complete verified attack paths
-          </h3>
+          {breakPoint && (
+            <div className="zero-path-breakpoint-banner">
+              <div className="breakpoint-icon-wrap">
+                <AlertTriangle size={18} color="#f59e0b" />
+              </div>
+              <div className="breakpoint-body">
+                <div className="breakpoint-title">
+                  <strong>Topology Break-Point: Stage {breakPoint.stage} — {breakPoint.name}</strong>
+                  <span className="breakpoint-tag">Chain Terminated Here</span>
+                </div>
+                <p className="breakpoint-desc">{breakPoint.description}</p>
+              </div>
+            </div>
+          )}
 
-          <p>
-            CloudGuardAI found no complete
-            evidence-backed attack chain in
-            the current AWS topology.
-          </p>
+          <div className="zero-path-stages-wrapper">
+            <h4 className="stages-header-title">
+              <Shield size={15} /> 5-Stage Attack Chain Verification Pipeline
+            </h4>
+            <div className="zero-path-stages-grid">
+              {/* Stage 1 */}
+              <div className={`stage-step-card ${stages?.ingress_entry_present ? "stage-pass" : "stage-fail"}`}>
+                <div className="stage-step-header">
+                  <span className="stage-number">Stage 1</span>
+                  <span className={`stage-status-pill ${stages?.ingress_entry_present ? "pass" : "fail"}`}>
+                    {stages?.ingress_entry_present ? "VERIFIED" : "ABSENT"}
+                  </span>
+                </div>
+                <div className="stage-step-name">
+                  <Cloud size={14} /> Public Ingress Entry
+                </div>
+                <p className="stage-step-detail">
+                  {stages?.ingress_entry_present
+                    ? "Verified PUBLIC_INTERNET boundary with active EXPOSES edges"
+                    : "No public internet exposure detected"}
+                </p>
+              </div>
 
+              {/* Stage 2 */}
+              <div className={`stage-step-card ${(stages?.exposed_security_group_count || 0) > 0 ? "stage-pass" : "stage-neutral"}`}>
+                <div className="stage-step-header">
+                  <span className="stage-number">Stage 2</span>
+                  <span className={`stage-status-pill ${(stages?.exposed_security_group_count || 0) > 0 ? "warning" : "pass"}`}>
+                    {(stages?.exposed_security_group_count || 0) > 0 ? `${stages.exposed_security_group_count} EXPOSED` : "CLEAN"}
+                  </span>
+                </div>
+                <div className="stage-step-name">
+                  <ShieldCheck size={14} /> Security Groups
+                </div>
+                <p className="stage-step-detail">
+                  {(stages?.exposed_security_group_count || 0) > 0
+                    ? `${stages.exposed_security_group_count} security group(s) open to 0.0.0.0/0 ingress`
+                    : "All security groups enforce bounded CIDR rules"}
+                </p>
+              </div>
 
-          <div className="attack-state">
+              {/* Stage 3 */}
+              <div className={`stage-step-card ${(stages?.exposed_compute_instance_count || 0) > 0 ? "stage-pass" : "stage-neutral"}`}>
+                <div className="stage-step-header">
+                  <span className="stage-number">Stage 3</span>
+                  <span className={`stage-status-pill ${(stages?.exposed_compute_instance_count || 0) > 0 ? "warning" : "neutral"}`}>
+                    {(stages?.exposed_compute_instance_count || 0) > 0 ? `${stages.exposed_compute_instance_count} ATTACHED` : "NONE"}
+                  </span>
+                </div>
+                <div className="stage-step-name">
+                  <Server size={14} /> Compute Instances
+                </div>
+                <p className="stage-step-detail">
+                  {(stages?.exposed_compute_instance_count || 0) > 0
+                    ? `${stages.exposed_compute_instance_count} EC2 instance(s) attached to exposed SGs`
+                    : "No running compute instances attached to exposed SGs"}
+                </p>
+              </div>
 
-            <span>
-              Analysis state
-            </span>
+              {/* Stage 4 */}
+              <div className={`stage-step-card ${(stages?.compute_with_role_count || 0) > 0 ? "stage-pass" : "stage-break"}`}>
+                <div className="stage-step-header">
+                  <span className="stage-number">Stage 4</span>
+                  <span className={`stage-status-pill ${(stages?.compute_with_role_count || 0) > 0 ? "pass" : "break"}`}>
+                    {(stages?.compute_with_role_count || 0) > 0 ? `${stages.compute_with_role_count} ATTACHED` : "BROKEN CHAIN"}
+                  </span>
+                </div>
+                <div className="stage-step-name">
+                  <KeyRound size={14} /> Compute to IAM Role
+                </div>
+                <p className="stage-step-detail">
+                  {(stages?.compute_with_role_count || 0) > 0
+                    ? `${stages.compute_with_role_count} instance(s) have attached IAM Roles`
+                    : "0 exposed instances have attached IAM Roles or instance profiles"}
+                </p>
+              </div>
 
-            <strong>
-              {noPathReason}
-            </strong>
-
+              {/* Stage 5 */}
+              <div className={`stage-step-card ${(stages?.privileged_identity_count || 0) > 0 ? "stage-isolated" : "stage-neutral"}`}>
+                <div className="stage-step-header">
+                  <span className="stage-number">Stage 5</span>
+                  <span className={`stage-status-pill ${(stages?.privileged_identity_count || 0) > 0 ? "isolated" : "neutral"}`}>
+                    {(stages?.privileged_identity_count || 0) > 0 ? `${stages.privileged_identity_count} ISOLATED` : "NONE"}
+                  </span>
+                </div>
+                <div className="stage-step-name">
+                  <ShieldAlert size={14} /> Privileged Target
+                </div>
+                <p className="stage-step-detail">
+                  {(stages?.privileged_identity_count || 0) > 0
+                    ? `${stages.privileged_identity_count} privileged identity(ies) exist in account (isolated from compute)`
+                    : "No elevated privilege targets discovered"}
+                </p>
+              </div>
+            </div>
           </div>
 
-
-          <div className="attack-method">
-
-            <div>
-              <CheckCircle2
-                size={17}
-              />
-
-              Internet entry evidence
+          <div className="zero-path-principles-grid">
+            <div className="principle-item">
+              <CheckCircle2 size={16} color="#56e6b5" />
+              <div>
+                <strong>Evidence-Backed Connectivity Only</strong>
+                <span>Paths require verified EXPOSES and ATTACHED_TO / ASSUMES_ROLE relationships.</span>
+              </div>
             </div>
-
-            <div>
-              <CheckCircle2
-                size={17}
-              />
-
-              Verified exposure relationships
+            <div className="principle-item">
+              <CheckCircle2 size={16} color="#56e6b5" />
+              <div>
+                <strong>No Speculative Escalation</strong>
+                <span>An internet-exposed SG does NOT automatically become a confirmed attack chain.</span>
+              </div>
             </div>
-
-            <div>
-              <CheckCircle2
-                size={17}
-              />
-
-              Verified identity relationships
+            <div className="principle-item">
+              <CheckCircle2 size={16} color="#56e6b5" />
+              <div>
+                <strong>Deterministic Bounded Search</strong>
+                <span>BFS traversal depth capped to avoid graph cycles and infinite loops.</span>
+              </div>
             </div>
-
-            <div>
-              <CheckCircle2
-                size={17}
-              />
-
-              Complete chain required
+            <div className="principle-item">
+              <CheckCircle2 size={16} color="#56e6b5" />
+              <div>
+                <strong>Strict Tenant & Account Boundaries</strong>
+                <span>All relationship evaluation respects account IDs and user tenant isolation.</span>
+              </div>
             </div>
-
           </div>
-
         </div>
-
       ) : (
 
         <div className="attack-path-list">

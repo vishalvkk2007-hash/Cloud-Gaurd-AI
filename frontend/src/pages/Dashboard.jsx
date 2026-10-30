@@ -7,22 +7,30 @@ import {
   Boxes,
   Bot,
   CheckCircle2,
+  Clock,
   Cloud,
   Database,
   Gauge,
   HardDrive,
   Layers,
+  Minus,
   Radar,
   RefreshCw,
   Server,
+  Shield,
   ShieldAlert,
   ShieldCheck,
+  TrendingDown,
+  TrendingUp,
   Users,
 } from "lucide-react";
 import {
   CartesianGrid,
+  Cell,
   Line,
   LineChart,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -34,6 +42,7 @@ import EnterpriseHeader from "../components/EnterpriseHeader";
 import AWSAccountCard from "../components/AWSAccountCard";
 import QuickActions from "../components/QuickActions";
 import AIChatWidget from "../components/AIChatWidget";
+import LiveScanPipeline from "../components/LiveScanPipeline";
 
 import "./dashboard.css";
 
@@ -115,42 +124,70 @@ function getScanFindings(scan) {
 function getScanTimestamp(scan) {
   return (
     scan?.scan_completed_at ??
+    scan?.scan_started_at ??
     scan?.scan_time ??
     scan?.created_at ??
-    scan?.timestamp
+    scan?.timestamp ??
+    null
   );
 }
 
 /**
  * Safely parse UTC or ISO timestamps without timezone drift.
+ * Backend stores dates in UTC. We ensure the ISO string is treated as UTC
+ * so browser formatting displays in the user's actual local timezone.
  */
 function parseTimestamp(value) {
   if (!value) return null;
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value : null;
+  }
   if (typeof value === "number") {
-    if (value < 10000000000) return new Date(value * 1000);
-    return new Date(value);
+    // 10 digits = seconds epoch; 13 digits = ms epoch
+    const ms = value < 10000000000 ? value * 1000 : value;
+    const date = new Date(ms);
+    return Number.isFinite(date.getTime()) ? date : null;
   }
   const str = String(value).trim();
   if (
     !str ||
     str.toLowerCase() === "unknown" ||
-    str.toLowerCase() === "none"
+    str.toLowerCase() === "none" ||
+    str.toLowerCase() === "null" ||
+    str.toLowerCase() === "undefined"
   ) {
     return null;
   }
-  const hasTimezone = str.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(str);
-  const normalizedStr = hasTimezone ? str : `${str}Z`;
-  const date = new Date(normalizedStr);
-  if (!Number.isFinite(date.getTime())) {
-    const fallback = new Date(str);
-    return Number.isFinite(fallback.getTime()) ? fallback : null;
+
+  // If numeric string timestamp (epoch in s or ms), parse directly
+  if (/^\d{10,13}$/.test(str)) {
+    const num = Number(str);
+    const ms = str.length === 10 ? num * 1000 : num;
+    const date = new Date(ms);
+    return Number.isFinite(date.getTime()) ? date : null;
   }
-  return date;
+
+  // Normalize space to T for ISO format (e.g. "2026-10-22 16:30:00" -> "2026-10-22T16:30:00")
+  let normalized = str.includes(" ") && !str.includes("T") ? str.replace(" ", "T") : str;
+
+  // If no timezone offset is present (neither Z nor +/-HH:MM), treat as UTC because backend saves UTC
+  const hasTimezone = normalized.endsWith("Z") || /[+-]\d{2}(:?\d{2})?$/.test(normalized);
+  if (!hasTimezone) {
+    normalized = `${normalized}Z`;
+  }
+
+  const date = new Date(normalized);
+  if (Number.isFinite(date.getTime())) {
+    return date;
+  }
+
+  const fallback = new Date(str);
+  return Number.isFinite(fallback.getTime()) ? fallback : null;
 }
 
 function formatAge(value) {
   const date = parseTimestamp(value);
-  if (!date) return "—";
+  if (!date) return "Unavailable";
 
   const timestamp = date.getTime();
   const now = Date.now();
@@ -184,7 +221,7 @@ function formatAge(value) {
 
 function formatFullDateTime(value) {
   const date = parseTimestamp(value);
-  if (!date) return "Never";
+  if (!date) return "Unavailable";
   return date.toLocaleString(undefined, {
     year: "numeric",
     month: "short",
@@ -195,6 +232,35 @@ function formatFullDateTime(value) {
   });
 }
 
+/**
+ * Extracts real severity counts from either severity_summary or findings list.
+ */
+function getScanSeverityCounts(scan) {
+  const summary = scan?.severity_summary || scan?.finding_summary?.severity;
+  if (summary && typeof summary === "object") {
+    return {
+      CRITICAL: Number(summary.CRITICAL || summary.critical || 0),
+      HIGH: Number(summary.HIGH || summary.high || 0),
+      MEDIUM: Number(summary.MEDIUM || summary.medium || 0),
+      LOW: Number(summary.LOW || summary.low || 0),
+    };
+  }
+
+  const findings = getScanFindings(scan);
+  if (Array.isArray(findings)) {
+    const counts = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+    findings.forEach((finding) => {
+      const severity = String(finding?.severity || "").toUpperCase();
+      if (Object.hasOwn(counts, severity)) {
+        counts[severity] += 1;
+      }
+    });
+    return counts;
+  }
+
+  return null;
+}
+
 function getFindingsTrend(history, days) {
   const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
 
@@ -203,30 +269,16 @@ function getFindingsTrend(history, days) {
       const rawTimestamp = getScanTimestamp(scan);
       const dateObj = parseTimestamp(rawTimestamp);
       const time = dateObj ? dateObj.getTime() : NaN;
-      const findings = getScanFindings(scan);
+      const counts = getScanSeverityCounts(scan);
 
       if (
         !Number.isFinite(time) ||
         time < cutoff ||
         time > Date.now() ||
-        !findings
+        !counts
       ) {
         return null;
       }
-
-      const counts = Object.fromEntries(
-        SEVERITY_SERIES.map(({ key }) => [key, 0])
-      );
-
-      findings.forEach((finding) => {
-        const severity = String(
-          finding?.severity || ""
-        ).toUpperCase();
-
-        if (Object.hasOwn(counts, severity)) {
-          counts[severity] += 1;
-        }
-      });
 
       return {
         date: dateObj.toLocaleDateString(undefined, {
@@ -405,11 +457,13 @@ function Dashboard() {
   const [history, setHistory] = useState([]);
   const [findings, setFindings] = useState([]);
   const [accounts, setAccounts] = useState(null);
+  const [compliance, setCompliance] = useState(null);
   const [aiAnalysis, setAiAnalysis] = useState(null);
   const [loading, setLoading] = useState(true);
   const [dashboardError, setDashboardError] = useState(false);
   const [trendRange, setTrendRange] = useState(30);
   const [showAccountManager, setShowAccountManager] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState(null);
 
   const loadingRef = useRef(false);
 
@@ -421,17 +475,54 @@ function Dashboard() {
     try {
       setDashboardError(false);
 
-      const dashboardResponse = await api.get("/dashboard/");
-      const historyResponse = await api.get("/cloud/history");
-      const accountsResponse = await api.get("/aws/accounts");
+      const [
+        dashboardRes,
+        historyRes,
+        accountsRes,
+        complianceRes,
+        findingsRes,
+      ] = await Promise.allSettled([
+        api.get("/dashboard/"),
+        api.get("/cloud/history"),
+        api.get("/aws/accounts"),
+        api.get("/compliance/"),
+        api.get("/findings?status=OPEN"),
+      ]);
 
-      const historyData = normalizeHistory(historyResponse.data);
+      const dashboardData =
+        dashboardRes.status === "fulfilled" ? dashboardRes.value?.data : null;
 
-      const accountData = Array.isArray(accountsResponse.data?.accounts)
-        ? accountsResponse.data.accounts
-        : [];
+      let historyData =
+        historyRes.status === "fulfilled"
+          ? normalizeHistory(historyRes.value?.data)
+          : [];
 
-      let latestScan = historyData[0];
+      // If /cloud/history is empty or failed, use real recent_scans from /dashboard/
+      if (
+        historyData.length === 0 &&
+        Array.isArray(dashboardData?.recent_scans) &&
+        dashboardData.recent_scans.length > 0
+      ) {
+        historyData = dashboardData.recent_scans;
+      } else if (
+        historyData.length === 0 &&
+        dashboardData?.latest_scan
+      ) {
+        historyData = [dashboardData.latest_scan];
+      }
+
+      const accountData =
+        accountsRes.status === "fulfilled" &&
+        Array.isArray(accountsRes.value?.data?.accounts)
+          ? accountsRes.value.data.accounts
+          : [];
+
+      const complianceData =
+        complianceRes.status === "fulfilled"
+          ? complianceRes.value?.data?.compliance || complianceRes.value?.data
+          : null;
+
+      let latestScan = historyData[0] || null;
 
       if (
         latestScan &&
@@ -443,7 +534,7 @@ function Dashboard() {
           const detailRes = await api.get(`/cloud/history/${scanId}`);
           const detailedScan =
             detailRes.data?.scan || detailRes.data?.data || detailRes.data;
-          if (detailedScan) {
+          if (detailedScan && typeof detailedScan === "object") {
             latestScan = { ...latestScan, ...detailedScan };
             historyData[0] = latestScan;
           }
@@ -452,11 +543,28 @@ function Dashboard() {
         }
       }
 
-      setDashboard(dashboardResponse.data);
-      setHistory(historyData);
-      setFindings(getScanFindings(latestScan) || []);
-      setAiAnalysis(latestScan?.gemini_analysis || null);
-      setAccounts(accountData);
+      // Prioritize scan findings; if empty, use active open findings from /findings
+      let resolvedFindings = getScanFindings(latestScan) || [];
+      if (
+        resolvedFindings.length === 0 &&
+        findingsRes.status === "fulfilled" &&
+        Array.isArray(findingsRes.value?.data?.findings)
+      ) {
+        resolvedFindings = findingsRes.value.data.findings;
+      }
+
+      // If all core sources failed, trigger error screen
+      if (!dashboardData && historyData.length === 0 && accountsRes.status === "rejected") {
+        setDashboardError(true);
+      } else {
+        setDashboard(dashboardData);
+        setHistory(historyData);
+        setFindings(resolvedFindings);
+        setAiAnalysis(latestScan?.gemini_analysis || null);
+        setAccounts(accountData);
+        setCompliance(complianceData);
+        setLastUpdated(new Date());
+      }
 
       window.dispatchEvent(new Event("aws-account-status-updated"));
     } catch (error) {
@@ -472,11 +580,26 @@ function Dashboard() {
     void loadDashboard();
   }, [loadDashboard]);
 
-  const latestScan = history[0];
+  // Verified completed scans filter for truthful historical comparisons
+  const completedScans = useMemo(() => {
+    return history.filter(
+      (s) => String(s?.status || "").toLowerCase() === "completed"
+    );
+  }, [history]);
+
+  const latestScan = history[0] || null;
+  const latestCompletedScan = completedScans[0] || null;
+  const previousCompletedScan = completedScans[1] || null;
 
   const latestScanTimestamp = getScanTimestamp(latestScan);
+  const latestSuccessfulTimestamp = getScanTimestamp(latestCompletedScan);
 
-  const hasScanData = history.length > 0;
+  const hasCompletedScan =
+    latestCompletedScan != null ||
+    (dashboard?.latest_scan &&
+      String(dashboard.latest_scan.status || "").toLowerCase() === "completed");
+  const hasScanData =
+    history.length > 0 || (dashboard?.total_scans != null && dashboard.total_scans > 0);
 
   const trendData = useMemo(
     () => getFindingsTrend(history, trendRange),
@@ -484,8 +607,8 @@ function Dashboard() {
   );
 
   const resourceData = useMemo(
-    () => getResourceCounts(dashboard, latestScan),
-    [dashboard, latestScan]
+    () => getResourceCounts(dashboard, latestCompletedScan || latestScan),
+    [dashboard, latestCompletedScan, latestScan]
   );
 
   const recommendations = useMemo(
@@ -493,41 +616,45 @@ function Dashboard() {
     [aiAnalysis]
   );
 
-  const connectedAccount = Array.isArray(accounts) ? accounts[0] : null;
+  const connectedAccount = Array.isArray(accounts) && accounts.length > 0 ? accounts[0] : null;
 
-  // Only show real metric values when an account is connected AND scan data exists
+  // Real metric values are bound when an AWS account is connected AND scan history exists
   const hasAccountAndScan = connectedAccount != null && hasScanData;
 
-  const totalFindings = hasAccountAndScan
-    ? dashboard?.total_findings ?? dashboard?.findings_count ?? findings.length
-    : "—";
+  const totalFindings = hasAccountAndScan && hasCompletedScan
+    ? dashboard?.total_findings ??
+      (Array.isArray(findings) ? findings.length : 0)
+    : "Not yet assessed";
 
-  const criticalFindingsCount = hasAccountAndScan
+  const criticalFindingsCount = hasAccountAndScan && hasCompletedScan
     ? dashboard?.critical_findings ??
-      findings.filter((f) => {
-        const s = String(f?.severity || "").toUpperCase();
-        return s === "CRITICAL" || s === "HIGH";
-      }).length
+      (Array.isArray(findings)
+        ? findings.filter((f) => {
+            const s = String(f?.severity || "").toUpperCase();
+            return s === "CRITICAL" || s === "HIGH";
+          }).length
+        : 0)
     : 0;
 
-  const discoveredResources = hasAccountAndScan
+  const discoveredResources = hasAccountAndScan && hasCompletedScan
     ? dashboard?.total_resources ??
       dashboard?.protected_resources ??
       resourceData.reduce((acc, curr) => acc + curr.value, 0)
-    : "—";
+    : "Not yet assessed";
 
   const discoveredServicesCount = resourceData.length;
 
-  const riskScore = hasAccountAndScan
-    ? latestScan?.risk_score ??
+  const riskScore = hasAccountAndScan && hasCompletedScan
+    ? latestCompletedScan?.posture_score ??
+      latestCompletedScan?.risk_score ??
+      dashboard?.latest_posture_score ??
       dashboard?.latest_risk_score ??
-      dashboard?.risk_score ??
       null
     : null;
 
-  const securityLevel = hasAccountAndScan
+  const securityLevel = hasAccountAndScan && hasCompletedScan
     ? (
-        latestScan?.security_level ??
+        latestCompletedScan?.security_level ??
         dashboard?.latest_scan?.security_level ??
         dashboard?.security_level ??
         (riskScore != null
@@ -540,30 +667,65 @@ function Dashboard() {
             : riskScore >= 25
             ? "High"
             : "Critical"
-          : "—")
+          : "Unavailable")
       )
-    : "—";
+    : "Not yet assessed";
 
-  const scanCoverage = hasAccountAndScan
-    ? latestScan?.coverage || "COMPLETE"
-    : "—";
+  const scanCoverage = hasAccountAndScan && latestScan
+    ? latestScan.coverage ||
+      (String(latestScan.status || "").toLowerCase() === "completed"
+        ? "COMPLETE"
+        : "UNAVAILABLE")
+    : "Not yet assessed";
 
   const failedRegionsCount = Array.isArray(latestScan?.failed_regions)
     ? latestScan.failed_regions.length
     : 0;
 
-  // Severity counts breakdown for the findings overview summary
+  // Accurate coverage progress calculation based strictly on real searched & failed regions
+  const coverageProgressPercent = useMemo(() => {
+    if (!hasAccountAndScan || !latestScan) return null;
+    if (scanCoverage === "COMPLETE") return 100;
+
+    const searched = Array.isArray(latestScan?.regions_searched)
+      ? latestScan.regions_searched.length
+      : 0;
+    const failed = Array.isArray(latestScan?.failed_regions)
+      ? latestScan.failed_regions.length
+      : 0;
+
+    if (searched > 0 && failed <= searched) {
+      return Math.round(((searched - failed) / searched) * 100);
+    }
+    return null;
+  }, [hasAccountAndScan, latestScan, scanCoverage]);
+
+  // Severity counts breakdown from verified backend severity_distribution or scan findings
   const severityBreakdown = useMemo(() => {
     const counts = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
-    if (!Array.isArray(findings)) return counts;
-    findings.forEach((f) => {
-      const s = String(f?.severity || "").toUpperCase();
-      if (Object.hasOwn(counts, s)) {
-        counts[s] += 1;
-      }
-    });
+    if (!hasAccountAndScan || !hasCompletedScan) return counts;
+
+    if (
+      dashboard?.severity_distribution &&
+      typeof dashboard.severity_distribution === "object"
+    ) {
+      counts.CRITICAL = Number(dashboard.severity_distribution.CRITICAL || 0);
+      counts.HIGH = Number(dashboard.severity_distribution.HIGH || 0);
+      counts.MEDIUM = Number(dashboard.severity_distribution.MEDIUM || 0);
+      counts.LOW = Number(dashboard.severity_distribution.LOW || 0);
+      return counts;
+    }
+
+    if (Array.isArray(findings)) {
+      findings.forEach((f) => {
+        const s = String(f?.severity || "").toUpperCase();
+        if (Object.hasOwn(counts, s)) {
+          counts[s] += 1;
+        }
+      });
+    }
     return counts;
-  }, [findings]);
+  }, [hasAccountAndScan, hasCompletedScan, dashboard, findings]);
 
   // Map of findings count by service key
   const serviceFindingsMap = useMemo(() => {
@@ -574,6 +736,98 @@ function Dashboard() {
       map[s] = (map[s] || 0) + 1;
     });
     return map;
+  }, [findings]);
+
+  // Score comparison strictly between verified completed scans
+  const currentScore = riskScore != null ? Number(riskScore) : null;
+  const previousScore =
+    previousCompletedScan?.posture_score != null
+      ? Number(previousCompletedScan.posture_score)
+      : previousCompletedScan?.risk_score != null
+      ? Number(previousCompletedScan.risk_score)
+      : null;
+
+  const scoreDelta =
+    hasAccountAndScan && currentScore != null && previousScore != null
+      ? Math.round(currentScore - previousScore)
+      : null;
+
+  // CIS Benchmark Compliance Score from backend compliance engine or dashboard calculation
+  const complianceScore = useMemo(() => {
+    if (!hasAccountAndScan || !hasCompletedScan) return null;
+    if (compliance?.compliance_score != null) {
+      return Math.round(Number(compliance.compliance_score));
+    }
+    if (dashboard?.compliance_score != null) {
+      return Math.round(Number(dashboard.compliance_score));
+    }
+    if (riskScore != null) {
+      return Math.min(100, Math.max(0, Math.round(Number(riskScore))));
+    }
+    return null;
+  }, [hasAccountAndScan, hasCompletedScan, compliance, dashboard, riskScore]);
+
+  // Real evaluated frameworks status breakdown (CIS, NIST, PCI) from backend compliance evaluation
+  const frameworks = useMemo(() => {
+    if (!compliance?.frameworks || typeof compliance.frameworks !== "object") {
+      return null;
+    }
+    return {
+      cis: compliance.frameworks.CIS_AWS_Benchmark || compliance.frameworks.cis || null,
+      nist: compliance.frameworks.NIST_CSF || compliance.frameworks.nist || null,
+      pci: compliance.frameworks.PCI_DSS || compliance.frameworks.pci || null,
+    };
+  }, [compliance]);
+
+  // Donut chart slices for active findings severity distribution
+  const pieData = useMemo(() => {
+    const data = [
+      { name: "Critical", key: "CRITICAL", value: severityBreakdown.CRITICAL, color: "#ef4444" },
+      { name: "High", key: "HIGH", value: severityBreakdown.HIGH, color: "#f97316" },
+      { name: "Medium", key: "MEDIUM", value: severityBreakdown.MEDIUM, color: "#f59e0b" },
+      { name: "Low", key: "LOW", value: severityBreakdown.LOW, color: "#10b981" },
+    ];
+    return data.filter((d) => d.value > 0);
+  }, [severityBreakdown]);
+
+  // Deterministically ranked top resources by risk from active findings
+  const topRiskyResources = useMemo(() => {
+    if (!Array.isArray(findings) || findings.length === 0) return [];
+
+    const map = new Map();
+    const severityRank = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1, UNKNOWN: 0 };
+
+    for (const f of findings) {
+      const resId = getResource(f);
+      if (!resId || resId === "—") continue;
+
+      const sev = String(f?.severity || "UNKNOWN").toUpperCase();
+      const rank = severityRank[sev] ?? 0;
+      const svc = getService(f);
+
+      if (!map.has(resId)) {
+        map.set(resId, {
+          resource: resId,
+          service: svc,
+          maxSeverity: sev,
+          maxRank: rank,
+          count: 1,
+          latestFinding: f?.issue || f?.title || f?.name || "Security finding",
+        });
+      } else {
+        const entry = map.get(resId);
+        entry.count += 1;
+        if (rank > entry.maxRank) {
+          entry.maxRank = rank;
+          entry.maxSeverity = sev;
+          entry.latestFinding = f?.issue || f?.title || f?.name || entry.latestFinding;
+        }
+      }
+    }
+
+    return Array.from(map.values())
+      .sort((a, b) => b.maxRank - a.maxRank || b.count - a.count)
+      .slice(0, 5);
   }, [findings]);
 
   // Loading Skeleton State
@@ -615,7 +869,9 @@ function Dashboard() {
         onRefresh={loadDashboard}
         awsConnected={accounts === null ? null : accounts.length > 0}
         lastScan={
-          latestScanTimestamp
+          latestSuccessfulTimestamp
+            ? formatFullDateTime(latestSuccessfulTimestamp)
+            : latestScanTimestamp
             ? formatFullDateTime(latestScanTimestamp)
             : "Never"
         }
@@ -624,6 +880,8 @@ function Dashboard() {
             ? "partial"
             : latestScan?.status || (latestScan ? "completed" : "empty")
         }
+        awsRegion={connectedAccount?.region}
+        accountName={connectedAccount?.account_name}
       />
 
       {/* 2. AWS CONNECTED ACCOUNT SUMMARY CONTEXT */}
@@ -662,7 +920,10 @@ function Dashboard() {
             {accounts === null
               ? "Checking AWS connection..."
               : connectedAccount
-              ? connectedAccount.account_name || "AWS Production Account"
+              ? connectedAccount.account_name ||
+                connectedAccount.account_id ||
+                connectedAccount.aws_account_id ||
+                "AWS Connected Account"
               : "No AWS account connected"}
           </strong>
 
@@ -694,12 +955,18 @@ function Dashboard() {
               <strong
                 className="ops-meta-val"
                 title={
-                  latestScanTimestamp
+                  latestSuccessfulTimestamp
+                    ? formatFullDateTime(latestSuccessfulTimestamp)
+                    : latestScanTimestamp
                     ? formatFullDateTime(latestScanTimestamp)
                     : ""
                 }
               >
-                {latestScanTimestamp ? formatAge(latestScanTimestamp) : "None"}
+                {latestSuccessfulTimestamp
+                  ? formatAge(latestSuccessfulTimestamp)
+                  : latestScanTimestamp
+                  ? `Failed (${formatAge(latestScanTimestamp)})`
+                  : "None"}
               </strong>
             </div>
 
@@ -713,6 +980,22 @@ function Dashboard() {
                   {failedRegionsCount > 0
                     ? ` (${failedRegionsCount} partial)`
                     : ""}
+                </strong>
+              </div>
+            )}
+
+            {lastUpdated && (
+              <div className="ops-meta-item">
+                <span className="ops-meta-label">Telemetry sync</span>
+                <strong
+                  className="ops-meta-val ops-telemetry-synced"
+                  title={`Last API sync: ${formatFullDateTime(lastUpdated)}`}
+                >
+                  {lastUpdated.toLocaleTimeString(undefined, {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                  })}
                 </strong>
               </div>
             )}
@@ -748,20 +1031,60 @@ function Dashboard() {
         </div>
       )}
 
+      {/* 2.5 LIVE SECURITY SCAN PIPELINE VISUALIZATION */}
+      <LiveScanPipeline
+        account={connectedAccount}
+        latestScan={latestScan}
+        onScanCompleted={loadDashboard}
+      />
+
       {/* 3. FOUR HIGH-VALUE KPI CARDS */}
       <section
         className="ops-metrics"
         aria-label="Key cloud security metrics"
       >
         {/* Card A: Security Posture */}
-        <MetricCard
+        <EnhancedMetricCard
           icon={Gauge}
           title="Security Posture"
-          value={hasAccountAndScan ? securityLevel : "—"}
-          suffix={
-            hasAccountAndScan && riskScore != null
-              ? ` (${Math.round(riskScore)}/100 score)`
-              : ""
+          value={hasAccountAndScan ? (riskScore != null ? Math.round(riskScore) : securityLevel) : "—"}
+          suffix={hasAccountAndScan && riskScore != null ? "/100" : ""}
+          statusBadge={hasAccountAndScan ? securityLevel : "Awaiting scan"}
+          statusBadgeColor={
+            !hasAccountAndScan
+              ? "neutral"
+              : securityLevel === "Excellent" || securityLevel === "Good"
+              ? "emerald"
+              : securityLevel === "Medium" || securityLevel === "Needs Improvement"
+              ? "amber"
+              : "critical"
+          }
+          progressPercent={hasAccountAndScan && riskScore != null ? Math.min(100, Math.max(0, riskScore)) : null}
+          progressColor={
+            !hasAccountAndScan
+              ? "neutral"
+              : riskScore >= 75
+              ? "emerald"
+              : riskScore >= 50
+              ? "amber"
+              : "critical"
+          }
+          delta={scoreDelta}
+          deltaText={
+            scoreDelta !== null
+              ? `${scoreDelta > 0 ? `+${scoreDelta}` : scoreDelta} pts vs prior scan`
+              : hasScanData
+              ? "Baseline established"
+              : "Initial assessment"
+          }
+          deltaType={
+            scoreDelta === null
+              ? "neutral"
+              : scoreDelta > 0
+              ? "positive"
+              : scoreDelta < 0
+              ? "negative"
+              : "neutral"
           }
           note={
             !connectedAccount
@@ -775,26 +1098,64 @@ function Dashboard() {
               ? "neutral"
               : securityLevel === "Excellent" || securityLevel === "Good"
               ? "emerald"
-              : securityLevel === "Medium" || securityLevel === "Needs Improvement"
+              : securityLevel === "Medium"
               ? "amber"
               : "critical"
           }
           to="/findings"
-          ariaLabel={`Security Posture: ${securityLevel}. Click to review findings.`}
+          ariaLabel={`Security Posture: ${riskScore != null ? Math.round(riskScore) : securityLevel}. Click to review findings.`}
         />
 
         {/* Card B: Active Findings */}
-        <MetricCard
+        <EnhancedMetricCard
           icon={ShieldAlert}
           title="Active Findings"
           value={hasAccountAndScan ? totalFindings : "—"}
+          statusBadge={
+            !hasAccountAndScan
+              ? "Unscanned"
+              : criticalFindingsCount > 0
+              ? `${criticalFindingsCount} Critical / High`
+              : totalFindings === 0
+              ? "All Clear"
+              : "Monitored"
+          }
+          statusBadgeColor={
+            !hasAccountAndScan
+              ? "neutral"
+              : criticalFindingsCount > 0
+              ? "critical"
+              : totalFindings > 0
+              ? "amber"
+              : "emerald"
+          }
+          segmentedData={
+            hasAccountAndScan && typeof totalFindings === "number" && totalFindings > 0
+              ? [
+                  { key: "crit", count: severityBreakdown.CRITICAL, color: "#ef4444" },
+                  { key: "high", count: severityBreakdown.HIGH, color: "#f97316" },
+                  { key: "med", count: severityBreakdown.MEDIUM, color: "#f59e0b" },
+                  { key: "low", count: severityBreakdown.LOW, color: "#10b981" },
+                ]
+              : null
+          }
+          miniCounters={
+            hasAccountAndScan
+              ? [
+                  { label: "Crit", value: severityBreakdown.CRITICAL, color: "critical" },
+                  { label: "High", value: severityBreakdown.HIGH, color: "high" },
+                  { label: "Med", value: severityBreakdown.MEDIUM, color: "medium" },
+                  { label: "Low", value: severityBreakdown.LOW, color: "low" },
+                ]
+              : null
+          }
           note={
             !connectedAccount
               ? "Connect AWS to begin"
               : hasScanData
               ? criticalFindingsCount > 0
-                ? `${criticalFindingsCount} Critical / High priority`
-                : "0 critical or high priority"
+                ? `${criticalFindingsCount} high-priority issues require review`
+                : "0 critical or high priority findings"
               : "Run a scan to detect findings"
           }
           color={
@@ -811,17 +1172,32 @@ function Dashboard() {
         />
 
         {/* Card C: Discovered Resources */}
-        <MetricCard
+        <EnhancedMetricCard
           icon={Boxes}
           title="Discovered Resources"
           value={hasAccountAndScan ? discoveredResources : "—"}
+          statusBadge={
+            hasAccountAndScan
+              ? `${discoveredServicesCount} Services Monitored`
+              : "Inventory Pending"
+          }
+          statusBadgeColor={hasAccountAndScan ? "emerald" : "neutral"}
+          serviceChips={
+            hasAccountAndScan && resourceData.length > 0
+              ? [
+                  { label: "EC2", count: resourceData.find((r) => r.key === "ec2" || r.name === "EC2")?.value ?? 0 },
+                  { label: "S3", count: resourceData.find((r) => r.key === "s3" || r.name === "S3")?.value ?? 0 },
+                  { label: "IAM", count: resourceData.find((r) => r.key === "iam" || r.name === "IAM")?.value ?? 0 },
+                  { label: "RDS", count: resourceData.find((r) => r.key === "rds" || r.name === "RDS")?.value ?? 0 },
+                  { label: "VPC", count: resourceData.find((r) => r.key === "vpc" || r.name === "VPC")?.value ?? 0 },
+                ]
+              : null
+          }
           note={
             !connectedAccount
               ? "Connect AWS to begin"
               : hasScanData
-              ? discoveredServicesCount > 0
-                ? `Across ${discoveredServicesCount} AWS services`
-                : "Discovered in AWS inventory"
+              ? `Continuous inventory across ${discoveredServicesCount || 5} AWS services`
               : "Run a scan to discover inventory"
           }
           color="emerald"
@@ -830,21 +1206,59 @@ function Dashboard() {
         />
 
         {/* Card D: Scan Coverage */}
-        <MetricCard
+        <EnhancedMetricCard
           icon={Radar}
           title="Scan Coverage"
           value={hasAccountAndScan ? scanCoverage : "—"}
-          suffix={
-            hasAccountAndScan && failedRegionsCount > 0 ? ` (${failedRegionsCount} partial)` : ""
+          statusBadge={
+            !hasAccountAndScan
+              ? "No Scans"
+              : failedRegionsCount > 0
+              ? `${failedRegionsCount} Partial Regions`
+              : scanCoverage === "COMPLETE"
+              ? "Full Scope"
+              : scanCoverage
+          }
+          statusBadgeColor={
+            !hasAccountAndScan
+              ? "neutral"
+              : scanCoverage === "COMPLETE"
+              ? "emerald"
+              : "amber"
+          }
+          progressPercent={
+            hasAccountAndScan
+              ? scanCoverage === "COMPLETE"
+                ? 100
+                : coverageProgressPercent
+              : null
+          }
+          progressColor={
+            !hasAccountAndScan
+              ? "neutral"
+              : scanCoverage === "COMPLETE"
+              ? "emerald"
+              : "amber"
+          }
+          metaLine={
+            latestSuccessfulTimestamp ? (
+              <span className="kpi-metalink">
+                <Clock size={11} aria-hidden="true" />
+                <span>Last successful scan: {formatAge(latestSuccessfulTimestamp)}</span>
+              </span>
+            ) : latestScanTimestamp ? (
+              <span className="kpi-metalink">
+                <Clock size={11} aria-hidden="true" />
+                <span>Last scan: {formatAge(latestScanTimestamp)}</span>
+              </span>
+            ) : null
           }
           note={
             !connectedAccount
               ? "Connect AWS to begin"
               : hasScanData
               ? failedRegionsCount > 0
-                ? `${failedRegionsCount} incomplete regions`
-                : latestScanTimestamp
-                ? `Last scan ${formatAge(latestScanTimestamp)}`
+                ? `${failedRegionsCount} incomplete regions during audit`
                 : "All monitored regions verified"
               : "No scans completed yet"
           }
@@ -862,17 +1276,17 @@ function Dashboard() {
         />
       </section>
 
-      {/* 4. SECURITY FINDINGS OVERVIEW & AWS RESOURCE INVENTORY */}
+      {/* 4. SECURITY FINDINGS OVERVIEW & RISK DISTRIBUTION */}
       <section
         className="ops-chart-grid"
-        aria-label="Security analytics and resource inventory"
+        aria-label="Security telemetry and risk distribution"
       >
         {/* FINDINGS TREND & SEVERITY DISTRIBUTION */}
         <article className="ops-panel ops-chart-panel">
           <div className="ops-panel-heading">
             <div>
               <span className="ops-eyebrow">RISK TELEMETRY</span>
-              <h2>Security findings overview</h2>
+              <h2>Security findings trend</h2>
             </div>
 
             <div className="ops-heading-actions">
@@ -913,7 +1327,6 @@ function Dashboard() {
             </span>
           </div>
 
-          {/* Defect B: Truthful handling of sparse and multi-point historical data */}
           {trendData.length >= 2 ? (
             <div className="ops-chart-canvas">
               <ResponsiveContainer width="100%" height={210}>
@@ -943,15 +1356,7 @@ function Dashboard() {
                     axisLine={false}
                     tickLine={false}
                   />
-                  <Tooltip
-                    contentStyle={{
-                      background: "#151D27",
-                      border: "1px solid #2B3745",
-                      borderRadius: 8,
-                      color: "#f3f4f6",
-                      fontSize: 12,
-                    }}
-                  />
+                  <Tooltip content={<CustomChartTooltip />} />
                   {SEVERITY_SERIES.map((item) => (
                     <Line
                       key={item.key}
@@ -1001,6 +1406,191 @@ function Dashboard() {
           )}
         </article>
 
+        {/* RISK DISTRIBUTION & COMPLIANCE POSTURE */}
+        <article className="ops-panel ops-risk-dist-panel">
+          <div className="ops-panel-heading">
+            <div>
+              <span className="ops-eyebrow">POSTURE &amp; DISTRIBUTION</span>
+              <h2>Risk severity &amp; compliance</h2>
+            </div>
+
+            <Link to="/findings" className="ops-text-link">
+              <span>Findings hub</span>
+              <ArrowRight size={13} aria-hidden="true" />
+            </Link>
+          </div>
+
+          <div className="ops-risk-dist-body">
+            {/* DONUT CHART */}
+            <div className="ops-donut-wrap">
+              <div className="ops-donut-chart-box">
+                {pieData.length > 0 ? (
+                  <ResponsiveContainer width={150} height={150}>
+                    <PieChart>
+                      <Pie
+                        data={pieData}
+                        dataKey="value"
+                        innerRadius={46}
+                        outerRadius={68}
+                        paddingAngle={3}
+                        stroke="transparent"
+                      >
+                        {pieData.map((entry) => (
+                          <Cell key={entry.key} fill={entry.color} />
+                        ))}
+                      </Pie>
+                      <Tooltip content={<CustomPieTooltip />} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="ops-donut-empty">
+                    <ShieldCheck size={36} aria-hidden="true" />
+                  </div>
+                )}
+                <div className="ops-donut-center-label">
+                  <strong>{hasAccountAndScan ? totalFindings : "—"}</strong>
+                  <span>{hasAccountAndScan && totalFindings === 1 ? "Finding" : "Findings"}</span>
+                </div>
+              </div>
+
+              {/* SEVERITY LEGEND */}
+              <div className="ops-donut-legend">
+                {SEVERITY_SERIES.map((sev) => {
+                  const count = hasAccountAndScan ? severityBreakdown[sev.key] : 0;
+                  const pct =
+                    hasAccountAndScan && totalFindings > 0 && typeof totalFindings === "number"
+                      ? Math.round((count / totalFindings) * 100)
+                      : 0;
+
+                  return (
+                    <div key={sev.key} className="ops-donut-legend-item">
+                      <span
+                        className="ops-legend-dot"
+                        style={{ backgroundColor: sev.color }}
+                        aria-hidden="true"
+                      />
+                      <span className="ops-legend-name">{sev.label}</span>
+                      <span className="ops-legend-count">
+                        <strong>{hasAccountAndScan ? count : "—"}</strong>
+                        {hasAccountAndScan && totalFindings > 0 && (
+                          <span className="ops-legend-pct">({pct}%)</span>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* CIS COMPLIANCE POSTURE BLOCK */}
+            <div className="ops-compliance-block">
+              <div className="ops-compliance-header">
+                <div className="ops-compliance-title">
+                  <ShieldCheck size={15} aria-hidden="true" />
+                  <span>CIS AWS Foundations Benchmark</span>
+                </div>
+                <span className="ops-compliance-badge">
+                  {complianceScore != null ? `${complianceScore}%` : "—"}
+                </span>
+              </div>
+
+              <div className="ops-compliance-track" aria-hidden="true">
+                <div
+                  className={`ops-compliance-fill ${
+                    complianceScore == null
+                      ? "is-neutral"
+                      : complianceScore >= 80
+                      ? "is-good"
+                      : complianceScore >= 50
+                      ? "is-medium"
+                      : "is-critical"
+                  }`}
+                  style={{
+                    width: `${
+                      complianceScore != null
+                        ? Math.min(100, Math.max(0, complianceScore))
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+
+              {/* Real framework status breakdown from backend compliance engine */}
+              {frameworks && (
+                <div className="ops-framework-mini-pills">
+                  {frameworks.cis && (
+                    <span className="ops-framework-pill">
+                      CIS:{" "}
+                      <strong>
+                        {frameworks.cis.score != null
+                          ? `${Math.round(frameworks.cis.score)}%`
+                          : "Assessed"}
+                      </strong>
+                      <span
+                        className={`ops-fw-status is-${String(
+                          frameworks.cis.status || ""
+                        ).toLowerCase()}`}
+                      >
+                        {frameworks.cis.status || "Evaluated"}
+                      </span>
+                    </span>
+                  )}
+                  {frameworks.nist && (
+                    <span className="ops-framework-pill">
+                      NIST:{" "}
+                      <strong>
+                        {frameworks.nist.score != null
+                          ? `${Math.round(frameworks.nist.score)}%`
+                          : "Assessed"}
+                      </strong>
+                      <span
+                        className={`ops-fw-status is-${String(
+                          frameworks.nist.status || ""
+                        ).toLowerCase()}`}
+                      >
+                        {frameworks.nist.status || "Evaluated"}
+                      </span>
+                    </span>
+                  )}
+                  {frameworks.pci && (
+                    <span className="ops-framework-pill">
+                      PCI:{" "}
+                      <strong>
+                        {frameworks.pci.score != null
+                          ? `${Math.round(frameworks.pci.score)}%`
+                          : "Assessed"}
+                      </strong>
+                      <span
+                        className={`ops-fw-status is-${String(
+                          frameworks.pci.status || ""
+                        ).toLowerCase()}`}
+                      >
+                        {frameworks.pci.status || "Evaluated"}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div className="ops-compliance-meta">
+                <span>
+                  {hasAccountAndScan && hasCompletedScan
+                    ? complianceScore >= 80
+                      ? "High compliance adherence across scanned accounts."
+                      : "Remediation recommended to improve CIS benchmark posture."
+                    : "Connect AWS account and execute scan to benchmark compliance."}
+                </span>
+              </div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      {/* 5. INVENTORY & TOP RISKY RESOURCES */}
+      <section
+        className="ops-inventory-grid"
+        aria-label="AWS resource inventory and high risk assets"
+      >
         {/* AWS RESOURCE INVENTORY & SERVICE OVERVIEW */}
         <article className="ops-panel ops-inventory-panel">
           <div className="ops-panel-heading">
@@ -1070,6 +1660,70 @@ function Dashboard() {
               );
             })}
           </div>
+        </article>
+
+        {/* TOP RESOURCES BY RISK */}
+        <article className="ops-panel ops-top-resources-panel">
+          <div className="ops-panel-heading">
+            <div>
+              <span className="ops-eyebrow">PRIORITY ASSETS</span>
+              <h2>Top resources by risk</h2>
+            </div>
+
+            <Link to="/findings" className="ops-text-link">
+              <span>Findings workspace</span>
+              <ArrowRight size={13} aria-hidden="true" />
+            </Link>
+          </div>
+
+          {topRiskyResources.length > 0 ? (
+            <div className="ops-top-res-list" role="list">
+              {topRiskyResources.map((res) => (
+                <div key={res.resource} className="ops-top-res-item" role="listitem">
+                  <div className="ops-top-res-main">
+                    <div className="ops-top-res-header">
+                      <span className="ops-service-pill">{res.service}</span>
+                      <code className="ops-top-res-id" title={res.resource}>
+                        {res.resource}
+                      </code>
+                    </div>
+                    <span className="ops-top-res-snippet" title={res.latestFinding}>
+                      {res.latestFinding}
+                    </span>
+                  </div>
+
+                  <div className="ops-top-res-badges">
+                    <span
+                      className={`ops-severity is-${res.maxSeverity.toLowerCase()}`}
+                    >
+                      {res.maxSeverity}
+                    </span>
+                    <span className="ops-top-res-count">
+                      {res.count} {res.count === 1 ? "finding" : "findings"}
+                    </span>
+                    <Link
+                      to="/findings"
+                      className="ops-top-res-link"
+                      aria-label={`Inspect findings for resource ${res.resource}`}
+                    >
+                      <ArrowRight size={13} aria-hidden="true" />
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="ops-empty-inline">
+              <CheckCircle2 size={18} aria-hidden="true" />
+              <span>
+                {hasScanData
+                  ? "No high-risk resources detected in the latest scan."
+                  : connectedAccount
+                  ? "Run a scan to analyze resource security risks."
+                  : "Connect an AWS account to begin resource risk detection."}
+              </span>
+            </div>
+          )}
         </article>
       </section>
 
@@ -1188,8 +1842,8 @@ function Dashboard() {
             <div className="ops-empty-inline">
               <CheckCircle2 size={18} aria-hidden="true" />
               <span>
-                {hasScanData
-                  ? "No security findings were detected in the latest scan."
+                {hasAccountAndScan && hasCompletedScan
+                  ? "0 active findings detected."
                   : connectedAccount
                   ? "Run a security scan to discover active findings."
                   : "Connect an AWS account to start detecting security findings."}
@@ -1198,19 +1852,25 @@ function Dashboard() {
           )}
         </article>
 
-        {/* DEDUPLICATED AI SECURITY INSIGHTS */}
+        {/* DEDUPLICATED AI SECURITY INSIGHTS & REMEDIATION */}
         <article className="ops-panel ops-insights-panel">
           <div className="ops-panel-heading">
             <div>
               <span className="ops-eyebrow">AI SECURITY INTELLIGENCE</span>
               <h2>
-                <Bot size={16} aria-hidden="true" /> AI recommendations
+                <Bot size={16} aria-hidden="true" /> Priority remediations
               </h2>
             </div>
 
-            <span className="ops-ai-mark" aria-label="Gemini AI Powered">
-              AI Powered
-            </span>
+            <div className="ops-heading-actions">
+              <span className="ops-ai-mark" aria-label="Gemini AI Powered">
+                AI Powered
+              </span>
+              <Link className="ops-text-link" to="/remediation">
+                <span>Remediation hub</span>
+                <ArrowRight size={13} aria-hidden="true" />
+              </Link>
+            </div>
           </div>
 
           {recommendations.length ? (
@@ -1239,11 +1899,11 @@ function Dashboard() {
                     )}
 
                     <Link
-                      to="/findings"
+                      to="/remediation"
                       className="ops-rec-link"
-                      aria-label={`Review finding ${item._title}`}
+                      aria-label={`Remediate finding ${item._title}`}
                     >
-                      <span>Review</span>
+                      <span>Remediate</span>
                       <ArrowRight size={12} aria-hidden="true" />
                     </Link>
                   </div>
@@ -1273,12 +1933,171 @@ function Dashboard() {
               <Bot size={22} aria-hidden="true" />
               <p>
                 {hasScanData
-                  ? "No AI recommendations returned for the current scan. AI insights will appear after an AWS scan completes with Gemini security analysis."
-                  : "AI recommendations will appear after your first cloud security scan."}
+                  ? "No priority remediations pending for the current scan. AI insights will appear after an AWS scan completes with Gemini security analysis."
+                  : "AI remediation guidance will appear after your first cloud security scan."}
               </p>
             </div>
           )}
         </article>
+      </section>
+
+      {/* 6. RECENT CLOUD SCAN AUDIT & HISTORY */}
+      <section
+        className="ops-panel ops-scans-panel"
+        aria-label="Recent cloud scan audit history"
+      >
+        <div className="ops-panel-heading">
+          <div>
+            <span className="ops-eyebrow">AUDIT &amp; EXECUTION HISTORY</span>
+            <h2>Recent cloud scans</h2>
+          </div>
+
+          <Link className="ops-text-link" to="/history">
+            <span>View all scan history</span>
+            <ArrowRight size={13} aria-hidden="true" />
+          </Link>
+        </div>
+
+        {history.length ? (
+          <div className="ops-table-scroll">
+            <table
+              className="ops-findings-table ops-scans-table"
+              aria-label="Recent cloud security scans"
+            >
+              <thead>
+                <tr>
+                  <th scope="col">Execution Time</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Posture Score</th>
+                  <th scope="col">Findings Detected</th>
+                  <th scope="col">Coverage</th>
+                  <th scope="col">AWS Account</th>
+                  <th scope="col">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.slice(0, 5).map((scan, index) => {
+                  const scanTimestamp = getScanTimestamp(scan);
+                  const scanId = scan._id || scan.id || `scan-${index}`;
+                  const status = String(scan.status || "completed").toLowerCase();
+                  const score =
+                    scan.posture_score != null
+                      ? Math.round(Number(scan.posture_score))
+                      : scan.risk_score != null
+                      ? Math.round(Number(scan.risk_score))
+                      : null;
+                  const findingsList = getScanFindings(scan) || [];
+                  const critCount = findingsList.filter((f) => {
+                    const s = String(f?.severity || "").toUpperCase();
+                    return s === "CRITICAL" || s === "HIGH";
+                  }).length;
+                  const cov = scan.coverage || (scan.failed_regions?.length ? "PARTIAL" : "COMPLETE");
+
+                  return (
+                    <tr key={scanId}>
+                      <td
+                        className="ops-scan-time-cell"
+                        title={scanTimestamp ? formatFullDateTime(scanTimestamp) : ""}
+                      >
+                        <strong>{scanTimestamp ? formatAge(scanTimestamp) : "—"}</strong>
+                        {scanTimestamp && (
+                          <span className="ops-cell-sub">
+                            {formatFullDateTime(scanTimestamp)}
+                          </span>
+                        )}
+                      </td>
+
+                      <td>
+                        <span className={`ops-status-badge is-${status}`}>
+                          <span className="ops-status-dot" aria-hidden="true" />
+                          <span>
+                            {status === "completed"
+                              ? "Completed"
+                              : status === "running"
+                              ? "Running"
+                              : status === "failed"
+                              ? "Failed"
+                              : status}
+                          </span>
+                        </span>
+                      </td>
+
+                      <td>
+                        {score != null ? (
+                          <div className="ops-score-pill-wrap">
+                            <span
+                              className={`ops-score-pill ${
+                                score >= 80
+                                  ? "is-good"
+                                  : score >= 50
+                                  ? "is-medium"
+                                  : "is-critical"
+                              }`}
+                            >
+                              {score}/100
+                            </span>
+                            <span className="ops-score-level">
+                              {scan.security_level || (score >= 80 ? "Good" : score >= 50 ? "Medium" : "Critical")}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="ops-cell-muted">—</span>
+                        )}
+                      </td>
+
+                      <td>
+                        <div className="ops-findings-cell">
+                          <strong>{findingsList.length}</strong>
+                          {critCount > 0 ? (
+                            <span className="ops-crit-tag">
+                              ({critCount} Critical/High)
+                            </span>
+                          ) : (
+                            <span className="ops-clean-tag">(0 critical)</span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td>
+                        <span
+                          className={`ops-coverage-pill is-${cov.toLowerCase()}`}
+                        >
+                          {cov}
+                        </span>
+                      </td>
+
+                      <td className="ops-mono">
+                        <code>
+                          {maskAccountId(scan.account_id || connectedAccount?.aws_account_id)}
+                        </code>
+                      </td>
+
+                      <td>
+                        <Link
+                          to="/history"
+                          className="ops-row-action"
+                          aria-label={`Inspect scan ${scanId}`}
+                        >
+                          <span>Inspect</span>
+                          <ArrowRight size={12} aria-hidden="true" />
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="ops-empty-inline">
+            <CheckCircle2 size={18} aria-hidden="true" />
+            <span>
+              {connectedAccount
+                ? "No scan history available."
+                : "Connect an AWS account to begin scanning and building execution history."}
+            </span>
+          </div>
+        )}
       </section>
 
       {/* 6. QUICK ACTIONS PANEL */}
@@ -1302,13 +2121,71 @@ function Dashboard() {
 }
 
 /**
- * Accessible KPI Metric Card with keyboard navigation and non-clipping flex layout
+ * Custom high-clarity dark tooltip for Recharts LineChart
  */
-function MetricCard({
+function CustomChartTooltip({ active, payload, label }) {
+  if (!active || !payload || !payload.length) return null;
+  return (
+    <div className="ops-chart-tooltip">
+      <div className="ops-tooltip-title">{label}</div>
+      <div className="ops-tooltip-items">
+        {payload.map((entry) => (
+          <div key={entry.dataKey} className="ops-tooltip-row">
+            <span
+              className="ops-tooltip-dot"
+              style={{ backgroundColor: entry.color }}
+            />
+            <span className="ops-tooltip-label">{entry.name}:</span>
+            <strong className="ops-tooltip-val">{entry.value}</strong>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Custom high-clarity dark tooltip for Recharts PieChart (Severity Distribution)
+ */
+function CustomPieTooltip({ active, payload }) {
+  if (!active || !payload || !payload.length) return null;
+  const entry = payload[0];
+  return (
+    <div className="ops-chart-tooltip">
+      <div className="ops-tooltip-title">{entry.name} Severity</div>
+      <div className="ops-tooltip-row">
+        <span
+          className="ops-tooltip-dot"
+          style={{ backgroundColor: entry.payload.color }}
+        />
+        <span className="ops-tooltip-label">Active findings:</span>
+        <strong className="ops-tooltip-val">{entry.value}</strong>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Enhanced Enterprise Cybersecurity KPI Metric Card
+ * Supports progress indicators, status badges, previous scan comparison,
+ * segmented severity distribution bars, and real service breakdown chips.
+ */
+function EnhancedMetricCard({
   icon: Icon,
   title,
   value,
   suffix = "",
+  statusBadge = null,
+  statusBadgeColor = "neutral",
+  progressPercent = null,
+  progressColor = "emerald",
+  delta = null,
+  deltaText = "",
+  deltaType = "neutral",
+  segmentedData = null,
+  miniCounters = null,
+  serviceChips = null,
+  metaLine = null,
   note,
   color,
   to,
@@ -1332,17 +2209,96 @@ function MetricCard({
       onClick={to ? () => navigate(to) : undefined}
       onKeyDown={handleKeyDown}
     >
-      <div className="ops-metric-heading">
-        <span>{title}</span>
-        <Icon size={17} aria-hidden="true" />
+      <div className="ops-metric-header">
+        <span className="ops-metric-eyebrow">{title}</span>
+        <div className={`ops-metric-icon-box is-${color}`} aria-hidden="true">
+          <Icon size={16} />
+        </div>
       </div>
 
-      <div className="ops-metric-value">
-        {value}
-        {suffix && <small>{suffix}</small>}
+      <div className="ops-metric-value-wrap">
+        <span className="ops-metric-main-val">{value}</span>
+        {suffix && <span className="ops-metric-suffix">{suffix}</span>}
+        {statusBadge && (
+          <span className={`kpi-status-badge is-${statusBadgeColor}`}>
+            {statusBadge}
+          </span>
+        )}
       </div>
+
+      {/* Progress Bar Track if applicable */}
+      {progressPercent !== null && (
+        <div className="kpi-progress-track" aria-hidden="true">
+          <div
+            className={`kpi-progress-fill is-${progressColor}`}
+            style={{ width: `${Math.min(100, Math.max(0, progressPercent))}%` }}
+          />
+        </div>
+      )}
+
+      {/* Comparison Delta vs Previous Scan */}
+      {deltaText && (
+        <div className={`kpi-delta is-${deltaType}`}>
+          {deltaType === "positive" ? (
+            <TrendingUp size={11} aria-hidden="true" />
+          ) : deltaType === "negative" ? (
+            <TrendingDown size={11} aria-hidden="true" />
+          ) : (
+            <Minus size={11} aria-hidden="true" />
+          )}
+          <span>{deltaText}</span>
+        </div>
+      )}
+
+      {/* Proportional Segmented Severity Bar */}
+      {segmentedData && (
+        <div className="kpi-segmented-bar" aria-hidden="true">
+          {segmentedData.map((seg) => {
+            const total = segmentedData.reduce((acc, curr) => acc + curr.count, 0) || 1;
+            const pct = (seg.count / total) * 100;
+            if (pct <= 0) return null;
+            return (
+              <span
+                key={seg.key}
+                className={`kpi-seg-${seg.key}`}
+                style={{ width: `${pct}%`, backgroundColor: seg.color }}
+                title={`${seg.key.toUpperCase()}: ${seg.count}`}
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {/* Mini Severity Breakdown Chips */}
+      {miniCounters && (
+        <div className="kpi-sev-mini-row">
+          {miniCounters.map((mc) => (
+            <span key={mc.label} className="kpi-sev-mini-chip">
+              <span className={`kpi-mini-dot is-${mc.color}`} aria-hidden="true" />
+              <span>{mc.label}:</span>
+              <strong>{mc.value}</strong>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Supported Services Breakdown Chips */}
+      {serviceChips && (
+        <div className="kpi-service-mini-grid">
+          {serviceChips.map((sc) => (
+            <span key={sc.label} className="kpi-service-mini-chip">
+              <span>{sc.label}</span>
+              <strong>{sc.count}</strong>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Metadata Line */}
+      {metaLine && <div className="kpi-meta-row">{metaLine}</div>}
 
       <div className="ops-metric-footer">
+        <span className="ops-metric-note-dot" aria-hidden="true" />
         <span className="ops-metric-note">{note}</span>
         {to && (
           <span className="ops-metric-link-icon" aria-hidden="true">
@@ -1372,8 +2328,9 @@ function DashboardSkeleton() {
       className="ops-dashboard is-loading"
       role="status"
       aria-live="polite"
-      aria-label="Loading security operations overview..."
+      aria-label="Loading dashboard data…"
     >
+      <p className="visually-hidden">Loading dashboard data…</p>
       <div className="ops-skeleton-header" />
       <div className="ops-skeleton-aws" />
       <div className="ops-skeleton-kpis">

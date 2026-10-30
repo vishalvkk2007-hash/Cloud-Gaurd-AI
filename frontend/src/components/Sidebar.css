@@ -1,10 +1,13 @@
+/* =========================================================
+   CLOUDGUARDAI — ENTERPRISE SIDEBAR NAVIGATION
+   ========================================================= */
+
 :root {
-  --sidebar-width: 250px;
-  --sidebar-bg: var(--bg-deep, #0c0e12);
-  --sidebar-panel: var(--bg-surface, #171b22);
-  --sidebar-border: var(--border-subtle, #232833);
-  --sidebar-muted: var(--text-muted, #6b7280);
-  --sidebar-text: var(--text-secondary, #9ca3af);
+  --sidebar-width: 256px;
+  --sidebar-bg: var(--bg-deep, #0c1117);
+  --sidebar-border: var(--border-subtle, #1e2734);
+  --sidebar-text: var(--text-secondary, #94a3af);
+  --sidebar-muted: var(--text-muted, #64748b);
 }
 
 .sidebar {
@@ -20,29 +23,43 @@
   border-right: 1px solid var(--sidebar-border);
   z-index: 40;
   overflow-y: auto;
+  overflow-x: hidden;
   transition: transform 0.25s ease;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
+
+.sidebar::-webkit-scrollbar {
+  width: 5px;
+}
+
+.sidebar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+}
+
+/* ─────────────────────────────────────────
+   BRAND LOGO
+───────────────────────────────────────── */
 
 .logo {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 4px 6px 14px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   border-bottom: 1px solid var(--sidebar-border);
 }
 
 .logo-icon {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   background: rgba(16, 185, 129, 0.12);
   border: 1px solid rgba(16, 185, 129, 0.25);
-  color: var(--cg-primary-bright);
+  color: var(--dash-emerald, #10b981);
   flex-shrink: 0;
 }
 
@@ -54,8 +71,8 @@
 
 .logo-title {
   font-size: 15px;
-  font-weight: 800;
-  color: var(--text-bright, #ffffff);
+  font-weight: 700;
+  color: #ffffff;
   letter-spacing: -0.02em;
   line-height: 1.2;
 }
@@ -63,51 +80,76 @@
 .logo-badge {
   font-size: 10px;
   font-weight: 700;
-  color: var(--accent-primary, #10b981);
+  color: var(--dash-emerald, #10b981);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
+
+/* ─────────────────────────────────────────
+   AWS CONNECTION STATUS BADGE
+───────────────────────────────────────── */
 
 .connection-status {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 4px 18px;
-  padding: 10px 12px;
-  border: 1px solid rgba(16, 185, 129, 0.2);
-  border-radius: 10px;
-  background: rgba(16, 185, 129, 0.08);
-  color: var(--cg-primary-bright);
-  font-size: 12px;
+  margin: 0 2px 14px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 11px;
   font-weight: 600;
+  text-decoration: none;
+  transition: all 0.2s ease;
+  white-space: nowrap;
 }
 
-.connection-dot {
-  width: 8px;
-  height: 8px;
-  margin-left: auto;
-  border-radius: 50%;
-  background: var(--cg-primary);
-  box-shadow: 0 0 14px rgba(16, 185, 129, 0.6);
+.connection-status.is-connected {
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.22);
+  color: #10b981;
+}
+
+.connection-status.is-connected:hover {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.38);
 }
 
 .connection-status.is-disconnected,
 .connection-status.is-unavailable {
-  color: #f4b7a8;
-  border-color: rgba(239, 105, 91, 0.3);
-  background: rgba(132, 43, 42, 0.16);
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.22);
+  color: #f87171;
 }
 
-.connection-status.is-disconnected .connection-dot,
-.connection-status.is-unavailable .connection-dot {
-  background: #ef756b;
-  box-shadow: 0 0 12px rgba(239, 117, 107, 0.45);
+.connection-status.is-disconnected:hover,
+.connection-status.is-unavailable:hover {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.38);
 }
 
-.connection-status.is-loading .connection-dot {
-  background: #91a3b3;
-  box-shadow: none;
+.connection-status.is-loading {
+  background: rgba(148, 163, 184, 0.06);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  color: #94a3b8;
 }
+
+.connection-dot {
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+  flex-shrink: 0;
+}
+
+.connection-status.is-connected .connection-dot {
+  animation: hdr-pulse 2s ease-in-out infinite;
+}
+
+/* ─────────────────────────────────────────
+   SIDEBAR NAVIGATION
+───────────────────────────────────────── */
 
 .sidebar-menu {
   display: flex;
@@ -123,11 +165,11 @@
 }
 
 .sidebar-section-label {
-  padding: 0 12px 6px;
+  padding: 4px 10px 6px;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: var(--sidebar-muted, #718079);
+  color: var(--sidebar-muted, #64748b);
   text-transform: uppercase;
 }
 
@@ -135,42 +177,42 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
   width: 100%;
-  padding: 11px 12px;
+  height: 38px;
+  padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: 12px;
-  color: var(--sidebar-text);
-  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
-}
-
-.sidebar-menu a::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 3px;
-  height: 52%;
-  border-radius: 0 4px 4px 0;
-  background: transparent;
-  transform: translateY(-50%);
+  border-radius: 8px;
+  color: var(--sidebar-text, #94a3af);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: all 0.15s ease;
 }
 
 .sidebar-menu a:hover {
-  background: rgba(16, 185, 129, 0.05);
-  border-color: rgba(16, 185, 129, 0.12);
-  color: var(--cg-text);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
   transform: translateX(1px);
 }
 
 .sidebar-menu a.active {
-  background: linear-gradient(90deg, rgba(16, 185, 129, 0.12), rgba(16, 185, 129, 0.06));
-  border-color: rgba(16, 185, 129, 0.2);
-  color: var(--cg-text);
+  background: rgba(16, 185, 129, 0.09);
+  border-color: rgba(16, 185, 129, 0.22);
+  color: #ffffff;
+  font-weight: 600;
 }
 
 .sidebar-menu a.active::before {
-  background: var(--cg-primary);
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 20%;
+  bottom: 20%;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--dash-emerald, #10b981);
 }
 
 .sidebar-icon {
@@ -180,45 +222,64 @@
   width: 18px;
   height: 18px;
   flex-shrink: 0;
+  color: var(--sidebar-muted, #64748b);
+  transition: color 0.15s ease;
+}
+
+.sidebar-menu a:hover .sidebar-icon {
+  color: #e2e8f0;
+}
+
+.sidebar-menu a.active .sidebar-icon {
+  color: var(--dash-emerald, #10b981);
 }
 
 .sidebar-menu a span:last-child {
   white-space: nowrap;
 }
 
+/* ─────────────────────────────────────────
+   SIDEBAR FOOTER
+───────────────────────────────────────── */
+
 .sidebar-footer {
   border-top: 1px solid var(--sidebar-border);
-  padding: 12px 4px 4px;
+  padding: 12px 6px 4px;
 }
 
 .version {
   text-align: center;
-  font-size: 10px;
-  color: var(--sidebar-muted);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 11px;
+  color: var(--sidebar-muted, #64748b);
+  letter-spacing: 0.04em;
+  font-weight: 500;
 }
+
+/* ─────────────────────────────────────────
+   MOBILE TOGGLE & BACKDROP
+───────────────────────────────────────── */
 
 .menu-btn {
   position: fixed;
-  top: 16px;
-  left: 16px;
+  top: 13px;
+  left: 14px;
   z-index: 50;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 42px;
-  height: 42px;
-  border: 1px solid var(--cg-border);
-  border-radius: 12px;
-  background: rgba(17, 24, 22, 0.96);
-  color: var(--cg-text);
-  box-shadow: var(--cg-shadow-md);
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border-default, #2b3745);
+  border-radius: 8px;
+  background: rgba(15, 23, 33, 0.96);
+  color: #e2e8f0;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
 }
 
 .menu-btn:focus-visible,
 .sidebar-menu a:focus-visible {
-  outline: 2px solid var(--cg-primary-bright);
+  outline: 2px solid var(--dash-emerald, #10b981);
   outline-offset: 2px;
 }
 
@@ -233,7 +294,9 @@
     inset: 0;
     z-index: 39;
     border: 0;
-    background: rgba(3, 8, 6, 0.68);
+    background: rgba(3, 8, 12, 0.7);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
   }
 
   .sidebar {
@@ -242,7 +305,7 @@
     top: 0;
     height: 100vh;
     transform: translateX(-100%);
-    box-shadow: var(--cg-shadow-lg);
+    box-shadow: 0 0 28px rgba(0, 0, 0, 0.6);
   }
 
   .sidebar.open {
@@ -253,37 +316,3 @@
     transform: translateX(-100%);
   }
 }
-
-/* Dashboard palette alignment */
-.sidebar {
-  background: linear-gradient(180deg, #08151a 0%, #071116 100%) !important;
-  border-right-color: rgba(61, 103, 120, 0.5) !important;
-  box-shadow: 10px 0 30px rgba(0, 5, 10, 0.18);
-}
-
-.logo { border-bottom-color: rgba(61, 103, 120, 0.4) !important; }
-.logo-icon {
-  background: rgba(35, 170, 224, 0.14) !important;
-  border-color: rgba(83, 207, 238, 0.4) !important;
-  color: #72def7 !important;
-}
-
-.connection-status {
-  background: rgba(27, 196, 190, 0.1) !important;
-  border-color: rgba(61, 214, 211, 0.32) !important;
-  color: #64e2ce !important;
-}
-.connection-dot { background: #48dfbd !important; box-shadow: 0 0 14px rgba(72, 223, 189, 0.6) !important; }
-.sidebar-menu a { color: #a2c0c8 !important; }
-.sidebar-menu a:hover {
-  background: rgba(44, 190, 207, 0.1) !important;
-  border-color: rgba(59, 199, 215, 0.24) !important;
-  color: #e5f7f8 !important;
-}
-.sidebar-menu a.active {
-  background: linear-gradient(90deg, rgba(35, 170, 224, 0.18), rgba(39, 112, 177, 0.14)) !important;
-  border-color: rgba(83, 207, 238, 0.38) !important;
-  color: #e8fbfa !important;
-}
-.sidebar-menu a.active::before { background: #62d9f5 !important; }
-.sidebar-footer { border-top-color: rgba(61, 103, 120, 0.4) !important; }

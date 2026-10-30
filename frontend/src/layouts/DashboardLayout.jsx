@@ -3,6 +3,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import {
   Bell,
   ChevronDown,
+  Cloud,
   LogOut,
   Moon,
   Search,
@@ -34,6 +35,40 @@ function DashboardLayout({ theme, toggleTheme }) {
 
   // Prevent duplicate notification requests
   const notificationLoadingRef = useRef(false);
+
+  // AWS Connection Status for top header
+  const [awsStatus, setAwsStatus] = useState("loading");
+
+  useEffect(() => {
+    let active = true;
+
+    const loadAwsStatus = async () => {
+      try {
+        const response = await api.get("/aws/accounts");
+        const accounts = Array.isArray(response.data?.accounts)
+          ? response.data.accounts
+          : [];
+
+        if (active) {
+          setAwsStatus(accounts.length > 0 ? "connected" : "disconnected");
+        }
+      } catch {
+        if (active) {
+          setAwsStatus("unavailable");
+        }
+      }
+    };
+
+    loadAwsStatus();
+
+    const handleStatusUpdate = () => loadAwsStatus();
+    window.addEventListener("aws-account-status-updated", handleStatusUpdate);
+
+    return () => {
+      active = false;
+      window.removeEventListener("aws-account-status-updated", handleStatusUpdate);
+    };
+  }, [location.pathname]);
 
 
   // ============================================================
@@ -413,7 +448,7 @@ function DashboardLayout({ theme, toggleTheme }) {
             <div>
 
               <h1>
-                CloudGuardAI
+                CLOUDGAURD
               </h1>
 
 
@@ -836,21 +871,45 @@ function DashboardLayout({ theme, toggleTheme }) {
 
 
             {/* ==================================================
+                AWS CONNECTION STATUS
+            ================================================== */}
+
+            <Link
+              to="/connect-aws"
+              className={`header-aws-badge is-${awsStatus}`}
+              title={
+                awsStatus === "connected"
+                  ? "AWS Environment Connected — Click to manage accounts"
+                  : awsStatus === "disconnected"
+                  ? "No AWS Account Connected — Click to connect"
+                  : "Checking AWS status..."
+              }
+              aria-label={`AWS Connection Status: ${awsStatus}`}
+            >
+              <span className="header-aws-dot" aria-hidden="true"></span>
+              <Cloud size={14} aria-hidden="true" />
+              <span className="header-aws-label">
+                {awsStatus === "connected"
+                  ? "AWS Connected"
+                  : awsStatus === "disconnected"
+                  ? "AWS Disconnected"
+                  : "Checking AWS"}
+              </span>
+            </Link>
+
+            {/* ==================================================
                 SYSTEM STATUS
             ================================================== */}
 
             <div
               className="status-badge"
-              title="CloudGuardAI services are operational"
+              title="CLOUD SECURITY POSTURE MANAGEMENT SYSTEM (CLOUDGAURD) operational"
+              aria-label="System status: Operational"
             >
-
-              <span className="status-dot"></span>
-
-
-              <span>
-                System Online
+              <span className="status-dot" aria-hidden="true"></span>
+              <span className="status-badge-label">
+                Operational
               </span>
-
             </div>
 
 

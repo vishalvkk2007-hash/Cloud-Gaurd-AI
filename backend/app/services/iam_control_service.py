@@ -21,7 +21,7 @@ from app.models.audit_log import (
     RESULT_FAILURE,
     RESULT_SUCCESS,
 )
-from app.models.aws_account import get_account
+from app.models.aws_account import get_account, ensure_external_id
 from app.services.audit_log_service import record_event
 from app.services.aws_connection import (
     assume_aws_role,
@@ -274,8 +274,12 @@ def execute_iam_action(
             message="AWS account is missing configured role_arn.",
         )
 
+    external_id = _safe_string(aws_account.get("external_id")) or None
+    if not external_id:
+        external_id = ensure_external_id(clean_account_id, aws_account.get("organization_id"))
+
     try:
-        session = assume_aws_role(role_arn, region="us-east-1")
+        session = assume_aws_role(role_arn, region="us-east-1", external_id=external_id)
     except Exception as err:
         logger.warning("IAM control assume_role failed: %s", err)
         raise IAMControlExecutionError(

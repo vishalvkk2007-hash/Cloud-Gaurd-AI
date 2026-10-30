@@ -107,7 +107,9 @@ def get_aws_setup_intent(
                 )
             target_account = clean_acc
 
-    cloudguard_account_id = os.getenv("CLOUDGUAARDAI_AWS_ACCOUNT_ID", "123456789012")
+    from app.core.config_validation import get_cloudguard_aws_account_id
+
+    cloudguard_account_id = get_cloudguard_aws_account_id()
 
     return {
         "status": "success",

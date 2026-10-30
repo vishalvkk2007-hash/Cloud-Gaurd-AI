@@ -76,3 +76,17 @@ export async function createBatchAIRemediationProposals(findingIds) {
   });
   return response.data;
 }
+
+export async function rollbackRemediation(remediationId) {
+  const response = await api.post(
+    `/remediation/${encodeURIComponent(remediationId)}/rollback`
+  );
+  return response.data;
+}
+
+export async function getRemediationReversibility(remediationId) {
+  const response = await api.get(
+    `/remediation/${encodeURIComponent(remediationId)}/reversibility`
+  );
+  return response.data;
+}

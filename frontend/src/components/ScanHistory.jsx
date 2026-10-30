@@ -72,7 +72,9 @@ function ScanHistory() {
             <td>{scan.status || "-"}</td>
 
             <td>
-              {scan.risk_score !== undefined && scan.risk_score !== null
+              {scan.posture_score !== undefined && scan.posture_score !== null
+                ? `${Number(scan.posture_score).toFixed(2)}%`
+                : scan.risk_score !== undefined && scan.risk_score !== null
                 ? `${Number(scan.risk_score).toFixed(2)}%`
                 : "-"}
             </td>

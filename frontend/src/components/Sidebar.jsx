@@ -299,12 +299,12 @@ function Sidebar() {
 
           {/* BRAND */}
 
-          <div className="logo" title="CloudGuardAI" aria-label="CloudGuardAI">
+          <div className="logo" title="CLOUD SECURITY POSTURE MANAGEMENT SYSTEM (CLOUDGAURD)" aria-label="CLOUD SECURITY POSTURE MANAGEMENT SYSTEM (CLOUDGAURD)">
             <div className="logo-icon">
               <ShieldCheck size={22} aria-hidden="true" />
             </div>
             <div className="logo-info">
-              <span className="logo-title">CloudGuardAI</span>
+              <span className="logo-title">CLOUDGAURD</span>
               <span className="logo-badge">Enterprise</span>
             </div>
           </div>
@@ -314,23 +314,29 @@ function Sidebar() {
               AWS CONNECTION STATUS
               ================================================== */}
 
-          <div className={`connection-status is-${awsStatus}`} aria-live="polite">
+          <Link
+            to="/connect-aws"
+            className={`connection-status is-${awsStatus}`}
+            aria-live="polite"
+            title="Manage AWS Accounts &amp; Connection Status"
+            onClick={() => {
+              if (mobile) setOpen(false);
+            }}
+          >
+            <Activity size={15} aria-hidden="true" />
 
-            <Activity size={16} />
-
-            <span>{
+            <span className="connection-text">{
               awsStatus === "connected"
                 ? "AWS Connected"
                 : awsStatus === "disconnected"
                   ? "AWS Not Connected"
                   : awsStatus === "unavailable"
-                    ? "AWS Status Unavailable"
-                    : "Checking AWS Status"
+                    ? "AWS Unavailable"
+                    : "Checking AWS..."
             }</span>
 
-            <span className="connection-dot"></span>
-
-          </div>
+            <span className="connection-dot" aria-hidden="true"></span>
+          </Link>
 
 
           {/* ==================================================
@@ -387,7 +393,7 @@ function Sidebar() {
           {/* VERSION */}
 
           <div className="version">
-            CloudGuardAI v2.0
+            CLOUDGAURD v2.0
           </div>
 
         </div>

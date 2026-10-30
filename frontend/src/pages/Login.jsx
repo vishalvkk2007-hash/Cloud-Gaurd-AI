@@ -112,7 +112,7 @@ function Login() {
         <section className="login-card">
           <div className="login-brand">
             <div className="brand-logo"><ShieldCheck size={22} /></div>
-            <div className="brand-content"><div className="brand-name">Cloud<span>GuardAI</span></div><div className="brand-subtitle">Cloud Security Platform</div></div>
+            <div className="brand-content"><div className="brand-name">CLOUD<span>GAURD</span></div><div className="brand-subtitle">Cloud Security Posture Management System</div></div>
           </div>
 
         {/* SECURITY ICON */}
@@ -125,7 +125,7 @@ function Login() {
         <div className="login-header">
 
           <h1>
-            Sign in to CloudGuardAI
+            Sign in to CLOUDGAURD
           </h1>
 
           <p>
@@ -285,7 +285,7 @@ function Login() {
         <div className="register-section">
 
           <span>
-            New to CloudGuardAI?
+            New to CLOUDGAURD?
           </span>
 
           <button
@@ -338,7 +338,7 @@ function Login() {
       <div className="login-footer">
 
         <span>
-          CloudGuardAI
+          CLOUD SECURITY POSTURE MANAGEMENT SYSTEM (CLOUDGAURD)
         </span>
 
         <span className="footer-dot">

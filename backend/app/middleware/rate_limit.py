@@ -16,11 +16,14 @@ preserving normal CloudGuardAI usage.
 """
 
 import hashlib
+import logging
 import os
 import time
 from collections import defaultdict
 from threading import Lock
-from typing import Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
+
+logger = logging.getLogger("cloudguardai.rate_limit")
 
 from fastapi import Request
 from starlette.responses import JSONResponse
@@ -42,10 +45,13 @@ APP_ENV = os.getenv(
 
 IS_PRODUCTION = APP_ENV == "production"
 
-REDIS_URL = os.getenv(
-    "REDIS_URL",
-    ""
-).strip()
+
+def get_redis_url() -> str:
+    """Return the currently configured Redis URL, checking the environment at call time."""
+    return os.getenv(
+        "REDIS_URL",
+        ""
+    ).strip()
 
 
 # ============================================================
@@ -113,6 +119,35 @@ _memory_lock = Lock()
 # ============================================================
 
 _redis_client = None
+_last_redis_failure_log = 0.0
+
+
+def _log_redis_degradation(exc: Exception):
+    """
+    Log a prominent warning when the Redis distributed rate-limiter fails
+    and CloudGuardAI falls back to node-local in-memory counters.
+    Throttled to once every 60 seconds to prevent log saturation.
+    """
+    global _last_redis_failure_log
+    now = time.time()
+    if now - _last_redis_failure_log > 60:
+        _last_redis_failure_log = now
+        logger.warning(
+            "Redis rate-limiting backend unavailable (%s: %s). "
+            "Failing back safely to local in-memory counters. "
+            "WARNING: In multi-instance deployments, rate limits will NOT be globally shared across pods while Redis is degraded.",
+            type(exc).__name__,
+            exc,
+        )
+
+
+def set_redis_client(client):
+    """
+    Testing / dependency-injection helper to explicitly set or mock the Redis client.
+    Passing None forces the client to be re-initialized from the configured URL.
+    """
+    global _redis_client
+    _redis_client = client
 
 
 def get_redis_client():
@@ -120,6 +155,7 @@ def get_redis_client():
     Create a Redis client lazily.
 
     Redis is only initialized when REDIS_URL is configured.
+    Configured with low socket timeouts so offline Redis instances do not delay API requests.
     """
 
     global _redis_client
@@ -127,20 +163,49 @@ def get_redis_client():
     if Redis is None:
         return None
 
-    if not REDIS_URL:
+    redis_url = get_redis_url()
+    if not redis_url:
         return None
 
     if _redis_client is None:
         try:
             _redis_client = Redis.from_url(
-                REDIS_URL,
+                redis_url,
                 encoding="utf-8",
                 decode_responses=True,
+                socket_timeout=1.5,
+                socket_connect_timeout=1.5,
             )
-        except Exception:
+        except Exception as exc:
+            _log_redis_degradation(exc)
             _redis_client = None
 
     return _redis_client
+
+
+def get_rate_limiter_status() -> Dict[str, Any]:
+    """
+    Return operational telemetry regarding the rate-limiting backend.
+    Never exposes credentials, secrets, or raw connection strings.
+    """
+    redis_url = get_redis_url()
+    is_configured = bool(redis_url)
+    client = get_redis_client()
+
+    if is_configured and client is not None:
+        active_backend = "redis"
+        is_distributed = True
+    else:
+        active_backend = "memory"
+        is_distributed = False
+
+    return {
+        "backend": active_backend,
+        "redis_configured": is_configured,
+        "mode": "distributed" if is_distributed else "local_in_memory",
+        "multi_instance_safe": is_distributed,
+        "fallback_active": is_configured and (client is None),
+    }
 
 
 # ============================================================
@@ -368,7 +433,8 @@ async def check_redis_limit(
             0
         )
 
-    except Exception:
+    except Exception as exc:
+        _log_redis_degradation(exc)
         return None
 
 
@@ -420,6 +486,7 @@ async def rate_limit_middleware(
         allowed, remaining, retry_after = (
             redis_result
         )
+        backend_used = "redis"
 
     else:
 
@@ -430,6 +497,7 @@ async def rate_limit_middleware(
                 window
             )
         )
+        backend_used = "memory"
 
     if not allowed:
 
@@ -447,6 +515,7 @@ async def rate_limit_middleware(
                 limit
             ),
             "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Backend": backend_used,
         }
 
         if request_id:
@@ -480,6 +549,10 @@ async def rate_limit_middleware(
         "X-RateLimit-Remaining"
     ] = str(remaining)
 
+    response.headers[
+        "X-RateLimit-Backend"
+    ] = backend_used
+
     return response
 
 
@@ -491,8 +564,10 @@ def reset_memory_limiter():
     """
     Development/test helper.
 
-    Clears the local fallback limiter.
+    Clears the local fallback limiter and degradation throttle.
     """
+    global _last_redis_failure_log
+    _last_redis_failure_log = 0.0
 
     with _memory_lock:
         _memory_store.clear()

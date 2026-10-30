@@ -1,5 +1,5 @@
 /* ============================================
-   Scan Progress Modal Component
+   Scan Progress Modal Component - Enterprise CPSM
 ============================================ */
 
 .scan-overlay {
@@ -13,131 +13,115 @@
   justify-content: center;
   z-index: 10000;
   padding: 20px;
-  animation: fadeIn 0.3s var(--ease-out) both;
+  animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .scan-modal {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-2xl);
-  padding: 36px 32px;
-  max-width: 520px;
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.15);
+  border-radius: 16px;
+  padding: 32px 28px;
+  max-width: 540px;
   width: 100%;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7), 0 0 40px rgba(59, 130, 246, 0.1);
-  animation: scaleIn 0.35s var(--ease-spring) both;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7), 0 0 40px rgba(59, 130, 246, 0.12);
+  animation: scaleIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
   text-align: center;
+  color: #f1f5f9;
+}
+
+.scan-header-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #60a5fa;
+  margin-bottom: 14px;
+}
+
+.scan-shield-icon {
+  color: #38bdf8;
 }
 
 .scan-modal h2 {
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 800;
-  color: var(--text-bright);
+  color: #ffffff;
   letter-spacing: -0.02em;
+  margin: 0;
 }
 
-.scan-modal p {
-  color: var(--text-muted);
+.scan-subtitle {
+  color: #94a3b8;
   font-size: 13px;
-  margin-top: 6px;
-  margin-bottom: 24px;
+  margin-top: 8px;
+  margin-bottom: 20px;
+  min-height: 20px;
 }
 
+/* Telemetry Chips Bar */
+.scan-telemetry-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.telemetry-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.telemetry-chip.warning {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.3);
+  color: #fbbf24;
+}
+
+.telemetry-chip.retrying {
+  background: rgba(168, 85, 247, 0.12);
+  border-color: rgba(168, 85, 247, 0.3);
+  color: #c084fc;
+}
+
+.spin {
+  animation: spin 1.2s linear infinite;
+}
+
+@keyframes spin {
+  100% { transform: rotate(360deg); }
+}
+
+/* Progress bar */
 .progress-bar {
-  height: 8px;
-  background: rgba(148, 163, 184, 0.1);
+  height: 6px;
+  background: rgba(148, 163, 184, 0.15);
   border-radius: 999px;
   overflow: hidden;
   position: relative;
+  margin-bottom: 22px;
 }
 
 .progress-bar .progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent-primary), var(--accent-bright));
+  background: linear-gradient(90deg, #10b981, #06b6d4);
   border-radius: 999px;
-  transition: width 0.15s ease;
-  box-shadow: 0 0 14px var(--accent-primary);
-}
-
-.progress-text {
-  margin-top: 10px;
-  font-size: 14px;
-  font-weight: 800;
-  color: var(--accent-bright);
-  font-family: monospace;
-}
-
-.scan-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 24px 0;
-  text-align: left;
-}
-
-.scan-step {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: var(--radius-md);
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  font-size: 13px;
-  color: var(--text-muted);
-  transition: all var(--duration) ease;
-}
-
-.scan-step.active {
-  background: rgba(59, 130, 246, 0.1);
-  border-color: rgba(59, 130, 246, 0.3);
-  color: var(--text-bright);
-  font-weight: 600;
-}
-
-.scan-step.completed {
-  color: var(--accent-bright);
-}
-
-.scan-step.failed {
-  color: #ef4444;
-  border-color: rgba(239, 68, 68, 0.3);
-  background: rgba(239, 68, 68, 0.08);
-}
-
-.step-icon {
-  width: 20px;
-  text-align: center;
-  font-weight: 800;
-}
-
-.scan-success {
-  margin-top: 20px;
-  animation: slideUp 0.4s var(--ease-out) both;
-}
-
-.scan-success h3 {
-  font-size: 18px;
-  color: var(--accent-bright);
-  font-weight: 800;
-}
-
-.scan-success p {
-  margin-bottom: 16px;
-}
-
-.close-btn {
-  padding: 12px 28px;
-  background: linear-gradient(135deg, var(--accent-primary), #059669);
-  color: #06090f;
-  font-weight: 800;
-  font-size: 14px;
-  border-radius: var(--radius-md);
-  transition: all var(--duration) ease;
-}
-
-.close-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(6, 214, 160, 0.4);
+  transition: width 0.3s ease;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.5);
 }
 
 .progress-bar.is-indeterminate .progress-fill.progress-pulse {
@@ -149,4 +133,266 @@
 @keyframes scanProgressPulse {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
+}
+
+/* Stepper */
+.scan-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 16px 0 24px 0;
+  text-align: left;
+}
+
+.scan-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(148, 163, 184, 0.1);
+  font-size: 13px;
+  color: #64748b;
+  transition: all 0.2s ease;
+}
+
+.scan-step.pending {
+  opacity: 0.6;
+}
+
+.scan-step.active {
+  background: rgba(59, 130, 246, 0.1);
+  border-color: rgba(59, 130, 246, 0.4);
+  color: #f8fafc;
+  box-shadow: 0 0 12px rgba(59, 130, 246, 0.15);
+}
+
+.scan-step.completed {
+  background: rgba(16, 185, 129, 0.06);
+  border-color: rgba(16, 185, 129, 0.25);
+  color: #e2e8f0;
+}
+
+.scan-step.skipped {
+  background: rgba(100, 116, 139, 0.08);
+  border-color: rgba(100, 116, 139, 0.2);
+  color: #94a3b8;
+}
+
+.scan-step.failed {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+}
+
+.step-icon {
+  width: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.text-emerald {
+  color: #10b981;
+}
+
+.text-rose {
+  color: #ef4444;
+}
+
+.step-dash {
+  font-weight: 700;
+  color: #64748b;
+}
+
+.step-dot {
+  color: #475569;
+}
+
+.step-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(59, 130, 246, 0.3);
+  border-top-color: #38bdf8;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+.step-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.step-title {
+  font-weight: 600;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.step-desc {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.step-status-tag {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(30, 41, 59, 0.6);
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.scan-step.active .step-status-tag {
+  background: rgba(59, 130, 246, 0.2);
+  color: #38bdf8;
+}
+
+.scan-step.completed .step-status-tag {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+}
+
+.scan-step.skipped .step-status-tag {
+  background: rgba(100, 116, 139, 0.15);
+  color: #94a3b8;
+}
+
+.scan-step.failed .step-status-tag {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+}
+
+/* Terminal Banners */
+.scan-terminal-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 12px;
+  text-align: left;
+  margin-top: 18px;
+  animation: slideUp 0.3s ease both;
+}
+
+.scan-terminal-banner.success {
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.scan-terminal-banner.failure {
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.scan-terminal-banner h4 {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 0 0 4px 0;
+  color: #ffffff;
+}
+
+.scan-terminal-banner p {
+  font-size: 12px;
+  color: #94a3b8;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.terminal-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 18px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  border: none;
+}
+
+.action-btn.primary {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #06090f;
+}
+
+.action-btn.primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.4);
+}
+
+.action-btn.secondary {
+  background: rgba(59, 130, 246, 0.2);
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  color: #60a5fa;
+}
+
+.action-btn.secondary:hover {
+  background: rgba(59, 130, 246, 0.3);
+}
+
+.action-btn.close {
+  background: rgba(148, 163, 184, 0.15);
+  color: #e2e8f0;
+}
+
+.action-btn.close:hover {
+  background: rgba(148, 163, 184, 0.25);
+}
+
+/* Footer note */
+.scan-footer-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.1);
+  font-size: 11px;
+  color: #64748b;
+}
+
+.text-btn {
+  background: none;
+  border: none;
+  color: #38bdf8;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.text-btn:hover {
+  text-decoration: underline;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes scaleIn {
+  from { transform: scale(0.95); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { transform: translateY(8px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
 }

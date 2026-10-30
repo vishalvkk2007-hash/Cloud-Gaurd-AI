@@ -50,6 +50,9 @@ EVENT_REMEDIATION_COMPLETED = "REMEDIATION_COMPLETED"
 EVENT_REMEDIATION_FAILED = "REMEDIATION_FAILED"
 EVENT_AWS_STATE_VERIFIED = "AWS_STATE_VERIFIED"
 EVENT_REMEDIATION_VERIFICATION_REQUESTED = "REMEDIATION_VERIFICATION_REQUESTED"
+EVENT_REMEDIATION_ROLLBACK_STARTED = "REMEDIATION_ROLLBACK_STARTED"
+EVENT_REMEDIATION_ROLLED_BACK = "REMEDIATION_ROLLED_BACK"
+EVENT_REMEDIATION_ROLLBACK_FAILED = "REMEDIATION_ROLLBACK_FAILED"
 
 EVENT_RESOURCE_CONTROL_EXECUTION_STARTED = "RESOURCE_CONTROL_EXECUTION_STARTED"
 EVENT_RESOURCE_CONTROL_COMPLETED = "RESOURCE_CONTROL_COMPLETED"
@@ -58,6 +61,16 @@ EVENT_RESOURCE_CONTROL_FAILED = "RESOURCE_CONTROL_FAILED"
 EVENT_LOGIN_SUCCESS = "LOGIN_SUCCESS"
 EVENT_LOGIN_FAILED = "LOGIN_FAILED"
 EVENT_LOGOUT = "LOGOUT"
+
+EVENT_TERRAFORM_PLAN_SCANNED = "TERRAFORM_PLAN_SCANNED"
+
+EVENT_CONTINUOUS_MONITOR_SCAN_STARTED = "CONTINUOUS_MONITOR_SCAN_STARTED"
+EVENT_CONTINUOUS_MONITOR_SCAN_COMPLETED = "CONTINUOUS_MONITOR_SCAN_COMPLETED"
+EVENT_SECURITY_DRIFT_ALERT_EMITTED = "SECURITY_DRIFT_ALERT_EMITTED"
+EVENT_CONTINUOUS_MONITOR_SKIPPED = "CONTINUOUS_MONITOR_SKIPPED"
+
+EVENT_ATTACK_SIMULATION_EXECUTED = "ATTACK_SIMULATION_EXECUTED"
+EVENT_REMEDIATION_PLAN_GENERATED = "REMEDIATION_PLAN_GENERATED"
 
 
 ALLOWED_EVENT_TYPES = {
@@ -167,6 +180,98 @@ def _build_integrity_hash(document: Dict[str, Any]) -> str:
 
 
 # ============================================================
+# Audit Metadata Sanitization
+# ============================================================
+
+FORBIDDEN_AUDIT_KEYS = {
+    "authorization",
+    "accesstoken",
+    "refreshtoken",
+    "password",
+    "passwd",
+    "secret",
+    "secretkey",
+    "jwtsecretkey",
+    "secretaccesskey",
+    "awssecretaccesskey",
+    "awsaccesskeyid",
+    "accesskeyid",
+    "sessiontoken",
+    "awssessiontoken",
+    "token",
+    "credentials",
+    "externalidsalt",
+    "salt",
+    "geminiapikey",
+    "apikey",
+    "privatekey",
+    "razorpaykeysecret",
+    "razorpaywebhooksecret",
+}
+
+SENSITIVE_AUDIT_SUFFIXES = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "private_key",
+    "privatekey",
+)
+
+
+def is_sensitive_audit_key(key: Any) -> bool:
+    """
+    Check if a metadata key name indicates sensitive or credential data.
+    Matches:
+    - Normalized exact keys in FORBIDDEN_AUDIT_KEYS.
+    - Compound names ending in password, passwd, secret, token, api_key, private_key.
+    - Names containing salt.
+    Handles punctuation/underscore/hyphen variations and case-insensitivity.
+    """
+    raw = str(key).lower().strip()
+    norm = raw.replace("-", "_")
+    compact = norm.replace("_", "")
+
+    if compact in FORBIDDEN_AUDIT_KEYS:
+        return True
+
+    # Suffix check on normalized underscore form and compact form
+    for sfx in SENSITIVE_AUDIT_SUFFIXES:
+        sfx_compact = sfx.replace("_", "")
+        if norm.endswith(sfx) or compact.endswith(sfx_compact):
+            return True
+
+    # Substring check for salt
+    if "salt" in compact:
+        return True
+
+    return False
+
+
+def sanitize_audit_metadata(value: Any) -> Any:
+    """
+    Recursively sanitize audit metadata by removing sensitive keys from dicts,
+    preserving harmless metadata and handling nested dicts, lists, and tuples.
+    """
+    if isinstance(value, dict):
+        sanitized = {}
+        for key, item in value.items():
+            if not is_sensitive_audit_key(key):
+                sanitized[key] = sanitize_audit_metadata(item)
+        return sanitized
+
+    if isinstance(value, list):
+        return [sanitize_audit_metadata(item) for item in value]
+
+    if isinstance(value, tuple):
+        return [sanitize_audit_metadata(item) for item in value]
+
+    return value
+
+
+# ============================================================
 # Create Audit Event
 # ============================================================
 
@@ -219,38 +324,7 @@ def create_audit_log(
     if normalized_actor not in {ACTOR_USER, ACTOR_SYSTEM, ACTOR_AWS}:
         normalized_actor = ACTOR_SYSTEM
 
-    forbidden_keys = {
-        "authorization",
-        "accesstoken",
-        "refreshtoken",
-        "password",
-        "secret",
-        "secretkey",
-        "secretaccesskey",
-        "awssecretaccesskey",
-        "awsaccesskeyid",
-        "accesskeyid",
-        "sessiontoken",
-        "awssessiontoken",
-        "token",
-        "credentials",
-    }
-
-    def sanitize_metadata(value):
-        if isinstance(value, dict):
-            sanitized = {}
-            for key, item in value.items():
-                normalized_key = str(key).lower().replace("_", "").replace("-", "")
-                if normalized_key not in forbidden_keys:
-                    sanitized[key] = sanitize_metadata(item)
-            return sanitized
-        if isinstance(value, list):
-            return [sanitize_metadata(item) for item in value]
-        if isinstance(value, tuple):
-            return [sanitize_metadata(item) for item in value]
-        return value
-
-    safe_metadata = sanitize_metadata(dict(metadata or {}))
+    safe_metadata = sanitize_audit_metadata(dict(metadata or {}))
 
     now = _utc_now()
 

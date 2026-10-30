@@ -24,7 +24,7 @@ from app.models.audit_log import (
     RESULT_FAILURE,
     RESULT_SUCCESS,
 )
-from app.models.aws_account import get_account
+from app.models.aws_account import get_account, ensure_external_id
 from app.services.audit_log_service import record_event
 from app.services.aws_connection import (
     AWS_CONFIG,
@@ -1790,9 +1790,13 @@ def execute_security_group_control(
             message="Connected AWS account is missing role_arn configuration.",
         )
 
+    external_id = _safe_string(aws_account.get("external_id")) or None
+    if not external_id:
+        external_id = ensure_external_id(account_id, aws_account.get("organization_id"))
+
     # Assume AWS Role
     try:
-        session = assume_aws_role(role_arn, region=target_region)
+        session = assume_aws_role(role_arn, region=target_region, external_id=external_id)
     except Exception as assume_err:
         logger.warning("AWS Role assumption failed for SG control: %s", assume_err)
         raise NetworkControlExecutionError(

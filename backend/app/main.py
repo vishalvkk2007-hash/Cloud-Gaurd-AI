@@ -33,12 +33,15 @@ from app.api.subscriptions import router as subscription_router
 from app.api.razorpay_webhook import router as razorpay_webhook_router
 from app.api.scan_jobs import router as scan_jobs_router
 from app.api.scan_worker import router as scan_worker_router
+from app.api.drift import router as drift_router
+from app.api.terraform_scan import router as terraform_scan_router
+from app.api.attack_simulation import router as attack_simulation_router
 
 from app.services.scan_job_service import recover_stale_scan_jobs
 
 from app.services.monitoring.scheduler import start_scheduler
 
-from app.middleware.rate_limit import rate_limit_middleware
+from app.middleware.rate_limit import rate_limit_middleware, get_rate_limiter_status
 from app.core.logging_config import log_event, log_exception, log_request
 
 import logging
@@ -68,11 +71,29 @@ DEFAULT_CORS_ORIGINS = [
     "http://127.0.0.1:5174",
 ]
 _frontend_url = os.getenv("FRONTEND_URL", "").strip()
-CORS_ORIGINS = DEFAULT_CORS_ORIGINS.copy()
-if _frontend_url:
-    for origin in [u.strip() for u in _frontend_url.split(",") if u.strip()]:
-        if origin not in CORS_ORIGINS:
-            CORS_ORIGINS.append(origin)
+
+from app.core.config_validation import parse_cors_origins
+
+if IS_PRODUCTION:
+    # In production, strictly restrict CORS to explicitly configured, normalized FRONTEND_URL origins
+    if _frontend_url:
+        try:
+            CORS_ORIGINS = parse_cors_origins(_frontend_url, app_env=APP_ENV)
+        except Exception:
+            CORS_ORIGINS = []
+    else:
+        # In production without explicit FRONTEND_URL, fail closed: do not permit localhost origins
+        CORS_ORIGINS = []
+else:
+    CORS_ORIGINS = DEFAULT_CORS_ORIGINS.copy()
+    if _frontend_url:
+        try:
+            parsed_origins = parse_cors_origins(_frontend_url, app_env=APP_ENV)
+        except Exception:
+            parsed_origins = [u.strip().rstrip("/") for u in _frontend_url.split(",") if u.strip()]
+        for origin in parsed_origins:
+            if origin not in CORS_ORIGINS:
+                CORS_ORIGINS.append(origin)
 
 
 # ============================================================
@@ -80,7 +101,7 @@ if _frontend_url:
 # ============================================================
 
 app = FastAPI(
-    title="CloudGuardAI API",
+    title="CLOUD SECURITY POSTURE MANAGEMENT SYSTEM (CLOUDGAURD) API",
     version="1.0.0"
 )
 
@@ -498,108 +519,11 @@ _scan_worker_thread = None
 
 
 def _run_background_scan_worker():
+    from app.services.scan_worker import run_background_worker
 
-    print(
-        "[SCAN-WORKER] Background worker started"
+    run_background_worker(
+        stop_event=_scan_worker_stop_event
     )
-
-    while not _scan_worker_stop_event.is_set():
-
-        try:
-
-            recovery = recover_stale_scan_jobs(
-                stale_after_seconds=600
-            )
-
-            if recovery["recovered"] or recovery["failed"]:
-
-                print(
-                    "[SCAN-WORKER] Stale recovery: "
-                    f"recovered={recovery['recovered']}, "
-                    f"failed={recovery['failed']}"
-                )
-
-            now = datetime.now(
-                timezone.utc
-            )
-
-            job = db.scan_jobs.find_one(
-                {
-                    "$or": [
-                        {
-                            "status": "queued"
-                        },
-                        {
-                            "status": "retrying",
-                            "$or": [
-                                {
-                                    "next_retry_at": None
-                                },
-                                {
-                                    "next_retry_at": {
-                                        "$lte": now
-                                    }
-                                }
-                            ]
-                        }
-                    ]
-                },
-                sort=[
-                    (
-                        "queued_at",
-                        1
-                    )
-                ]
-            )
-
-            if not job:
-
-                _scan_worker_stop_event.wait(3)
-                continue
-
-            job_id = str(
-                job.get("_id")
-            )
-
-            organization_id = str(
-                job.get("organization_id")
-            )
-
-            print(
-                "[SCAN-WORKER] "
-                f"Processing job {job_id}"
-            )
-
-            # NOTE:
-            # This legacy in-process loop is retained for
-            # compatibility but is NOT started by FastAPI.
-
-            result = process_scan_job(
-                job_id=job_id,
-                organization_id=organization_id
-            )
-
-            result_status = (
-                result.get("status")
-                if isinstance(result, dict)
-                else None
-            )
-
-            print(
-                "[SCAN-WORKER] "
-                f"Job {job_id} result: "
-                f"{result_status}"
-            )
-
-        except Exception as exc:
-
-            print(
-                "[SCAN-WORKER] "
-                "Worker loop error: "
-                f"{type(exc).__name__}: {exc}"
-            )
-
-            _scan_worker_stop_event.wait(5)
 
 
 def _start_background_scan_worker():
@@ -671,13 +595,29 @@ async def lifespan(app_instance: FastAPI):
     )
 
     # --------------------------------------------------------
-    # Monitoring scheduler
+    # Security Configuration Validation
     # --------------------------------------------------------
+    from app.core.config_validation import validate_lifespan_environment
+    cfg_status = validate_lifespan_environment()
+    print(f"[OK] Security configuration validated (env={cfg_status['environment']})")
+
+    # --------------------------------------------------------
+    # Scan Job indexes & Atomic Locking Prerequisite
+    # --------------------------------------------------------
+    locking_ready = False
     try:
-        start_scheduler()
-        print("[OK] Monitoring scheduler started")
+        from app.services.scan_job_service import (
+            initialize_scan_job_indexes,
+            is_scan_job_locking_ready,
+        )
+        initialize_scan_job_indexes()
+        locking_ready = is_scan_job_locking_ready()
+        if locking_ready:
+            print("[OK] Scan job indexes and atomic locking verified")
+        else:
+            print("[WARNING] Scan job locking index prerequisite unverified: Disabling scan workers and continuous monitoring")
     except Exception as exc:
-        print(f"[WARNING] Monitoring scheduler unavailable: {type(exc).__name__}: {exc}")
+        print(f"[WARNING] Scan job indexes unavailable: {type(exc).__name__}: {exc}")
 
     # --------------------------------------------------------
     # Audit indexes
@@ -712,18 +652,46 @@ async def lifespan(app_instance: FastAPI):
         print(f"[WARNING] Organization usage indexes unavailable: {type(exc).__name__}: {exc}")
 
     # --------------------------------------------------------
-    # Scan Job indexes
+    # Drift Detection indexes
     # --------------------------------------------------------
     try:
-        from app.services.scan_job_service import (
-            initialize_scan_job_indexes
-        )
-        initialize_scan_job_indexes()
-        print("[OK] Scan job indexes initialized")
+        from app.services.drift_service import ensure_drift_indexes
+        ensure_drift_indexes()
+        print("[OK] Drift detection indexes initialized")
     except Exception as exc:
-        print(f"[WARNING] Scan job indexes unavailable: {type(exc).__name__}: {exc}")
+        print(f"[WARNING] Drift indexes unavailable: {type(exc).__name__}: {exc}")
 
-    print("[OK] Background scan worker disabled (using standalone worker process)")
+    # --------------------------------------------------------
+    # Monitoring scheduler
+    # --------------------------------------------------------
+    try:
+        start_scheduler()
+        if locking_ready:
+            print("[OK] Monitoring scheduler started")
+        else:
+            print("[WARNING] Monitoring scheduler started in degraded mode (continuous monitor omitted due to unverified locking prerequisite)")
+    except Exception as exc:
+        print(f"[WARNING] Monitoring scheduler unavailable: {type(exc).__name__}: {exc}")
+
+    # --------------------------------------------------------
+    # Background Scan Worker
+    # --------------------------------------------------------
+    enable_inprocess_worker = (
+        os.getenv("ENABLE_INPROCESS_SCAN_WORKER", "true").lower() in ("true", "1", "yes")
+    )
+    is_test_env = os.getenv("APP_ENV", "").lower() in ("test", "testing")
+
+    if enable_inprocess_worker and not is_test_env:
+        if locking_ready:
+            try:
+                _start_background_scan_worker()
+                print("[OK] Background scan worker started (in-process thread)")
+            except Exception as exc:
+                print(f"[WARNING] Failed to start background scan worker: {type(exc).__name__}: {exc}")
+        else:
+            print("[WARNING] Background scan worker not started: Distributed locking prerequisite not verified")
+    else:
+        print(f"[OK] In-process scan worker disabled (enable_inprocess_worker={enable_inprocess_worker}, test={is_test_env})")
 
     yield
 
@@ -774,6 +742,7 @@ app.add_middleware(
         "X-Request-ID",
         "X-RateLimit-Limit",
         "X-RateLimit-Remaining",
+        "X-RateLimit-Backend",
         "Retry-After",
     ],
 )
@@ -794,6 +763,13 @@ app.include_router(
     cloud_router,
     prefix="/cloud",
     tags=["Cloud"]
+)
+
+
+app.include_router(
+    drift_router,
+    prefix="/cloud",
+    tags=["Configuration Drift"]
 )
 
 
@@ -947,6 +923,24 @@ app.include_router(
 
 
 # ============================================================
+# TERRAFORM SECURITY SCAN
+# ============================================================
+
+app.include_router(
+    terraform_scan_router
+)
+
+
+# ============================================================
+# ATTACK SIMULATION & SAFE REMEDIATION PLANNING
+# ============================================================
+
+app.include_router(
+    attack_simulation_router
+)
+
+
+# ============================================================
 # HOME
 # ============================================================
 
@@ -1006,6 +1000,7 @@ def health_readiness():
             "status": "ready",
             "service": "cloudguardai-api",
             "database": "connected",
+            "rate_limiter": get_rate_limiter_status(),
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     except Exception:

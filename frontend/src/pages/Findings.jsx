@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
@@ -9,7 +9,12 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import api from "../services/api";
+import {
+  getFindings,
+  updateFindingStatus,
+  assignFinding,
+  updateFindingNotes,
+} from "../services/findingsService";
 import { createBatchAIRemediationProposals } from "../services/remediationService";
 import FindingRemediation from "../components/FindingRemediation";
 import "./Findings.css";
@@ -19,8 +24,19 @@ function Findings() {
   const [findings, setFindings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
   const [selectedFinding, setSelectedFinding] = useState(null);
   const [accountId, setAccountId] = useState(null);
+
+  const activeRequestRef = useRef(null);
+
+  // Workflow management state for selected finding
+  const [statusDraft, setStatusDraft] = useState("OPEN");
+  const [resolutionDraft, setResolutionDraft] = useState("");
+  const [assigneeDraft, setAssigneeDraft] = useState("");
+  const [notesDraft, setNotesDraft] = useState("");
+  const [workflowSubmitting, setWorkflowSubmitting] = useState(false);
+  const [workflowFeedback, setWorkflowFeedback] = useState(null);
 
   const navigate = useNavigate();
   const [search, setSearch] = useState(() => searchParams.get("search") || "");
@@ -81,99 +97,196 @@ function Findings() {
     }
   };
 
-  // ============================================================
-  // LOAD FINDINGS FROM LATEST SCAN
-  // ============================================================
-
+  // Sync selected finding draft states
   useEffect(() => {
-    loadFindings();
-  }, []);
+    if (selectedFinding) {
+      setStatusDraft(selectedFinding.status || "OPEN");
+      setResolutionDraft(selectedFinding.resolution || "");
+      setAssigneeDraft(selectedFinding.assigned_to || "");
+      setNotesDraft(selectedFinding.notes || "");
+      setWorkflowFeedback(null);
+    }
+  }, [selectedFinding]);
 
-  const loadFindings = async () => {
+  // ============================================================
+  // LOAD FINDINGS FROM GET /findings ENDPOINT
+  // ============================================================
+
+  const loadFindings = useCallback(async () => {
+    if (activeRequestRef.current) {
+      activeRequestRef.current.abort();
+    }
+    const controller = new AbortController();
+    activeRequestRef.current = controller;
+
     try {
       setLoading(true);
       setLoadError(false);
+      setErrorMessage("");
 
-      const response = await api.get("/cloud/history");
+      const filters = {
+        status: status !== "ALL" ? status : undefined,
+        severity: severity !== "ALL" ? severity : undefined,
+        service: service !== "ALL" ? service : undefined,
+        accountId: accountId && accountId !== "ALL" ? accountId : undefined,
+      };
 
-      const data = response.data;
+      const data = await getFindings(filters, controller.signal);
+      const rawFindings = data?.findings || [];
 
-      let scans = [];
+      const mapped = rawFindings.map((finding, index) => {
+        const id = finding._id || finding.id || `f-${index}`;
+        const rawPriority = finding.priority_score;
+        const priority_score =
+          typeof rawPriority === "number" && !isNaN(rawPriority)
+            ? Math.round(rawPriority)
+            : rawPriority != null && !isNaN(Number(rawPriority))
+            ? Math.round(Number(rawPriority))
+            : null;
+        return {
+          ...finding,
+          id,
+          finding_id: finding.finding_id || finding._id || `F-${index + 1}`,
+          priority_score,
+          account_id: finding.account_id || null,
+          service: finding.service ? String(finding.service).toUpperCase() : "AWS",
+          severity: finding.severity ? String(finding.severity).toUpperCase() : "LOW",
+          status: String(finding.status || finding.workflow_status || "OPEN").toUpperCase(),
+          workflow_status: String(finding.workflow_status || finding.status || "OPEN").toUpperCase(),
+          resource:
+            finding.resource_id ||
+            finding.resource ||
+            finding.bucket ||
+            finding.security_group ||
+            finding.user ||
+            "AWS Resource",
+          resource_id: finding.resource_id || finding.resource || "",
+          resource_type: finding.resource_type || "",
+          issue: finding.issue || finding.description || "Security Finding",
+          description: finding.description || finding.issue || "",
+          recommendation: finding.recommendation || finding.remediation || "",
+          impact: finding.impact || "",
+          evidence: finding.evidence || {},
+          assigned_to: finding.assigned_to || "",
+          notes: finding.notes || "",
+          resolution: finding.resolution || null,
+        };
+      });
 
-      if (Array.isArray(data)) {
-        scans = data;
-      } else if (Array.isArray(data?.scans)) {
-        scans = data.scans;
-      } else if (Array.isArray(data?.history)) {
-        scans = data.history;
-      } else if (Array.isArray(data?.data)) {
-        scans = data.data;
-      }
-
-      if (scans.length === 0) {
-        setFindings([]);
-        setAccountId(null);
-        return;
-      }
-
-      // Latest scan
-      const latestScan = scans[0];
-      setAccountId(latestScan?.account_id || latestScan?.scan?.account_id || null);
-
-      let scanFindings =
-        latestScan?.findings ||
-        latestScan?.scan?.findings ||
-        latestScan?.result?.findings ||
-        [];
-
-      // If findings are not included in lightweight history projection, load full scan details
-      if ((!Array.isArray(scanFindings) || scanFindings.length === 0) && (latestScan?._id || latestScan?.id)) {
-        try {
-          const scanId = latestScan._id || latestScan.id;
-          const detailRes = await api.get(`/cloud/history/${scanId}`);
-          const detailedScan = detailRes.data?.scan || detailRes.data?.data || detailRes.data;
-          scanFindings =
-            detailedScan?.findings ||
-            detailedScan?.scan?.findings ||
-            detailedScan?.result?.findings ||
-            [];
-          if (!latestScan?.account_id && (detailedScan?.account_id || detailedScan?.scan?.account_id)) {
-            setAccountId(detailedScan.account_id || detailedScan.scan?.account_id);
-          }
-        } catch (detailErr) {
-          console.warn("Could not load detailed scan findings:", detailErr);
-        }
-      }
-
-      if (Array.isArray(scanFindings)) {
-        setFindings(
-          scanFindings.map((finding, index) => ({
-            ...finding,
-            id:
-              finding.finding_id ||
-              finding._id ||
-              `${index}-${finding.resource || "finding"}`,
-            finding_id:
-              finding.finding_id ||
-              finding._id ||
-              `F-${index + 1}`,
-            scan_id:
-              latestScan?._id ||
-              latestScan?.scan_id ||
-              latestScan?.id ||
-              null,
-          }))
-        );
-      } else {
-        setFindings([]);
+      setFindings(mapped);
+      if (mapped.length > 0 && mapped[0].account_id && !accountId) {
+        setAccountId(mapped[0].account_id);
       }
     } catch (error) {
+      if (
+        error?.name === "CanceledError" ||
+        error?.name === "AbortError" ||
+        error?.code === "ERR_CANCELED"
+      ) {
+        return;
+      }
       console.error("Findings loading error:", error);
       setLoadError(true);
+      setErrorMessage(
+        error?.response?.data?.detail ||
+        error?.message ||
+        "Failed to load security findings. Please try again."
+      );
       setFindings([]);
-      setAccountId(null);
     } finally {
       setLoading(false);
+    }
+  }, [severity, service, status, accountId]);
+
+  useEffect(() => {
+    loadFindings();
+    return () => {
+      if (activeRequestRef.current) {
+        activeRequestRef.current.abort();
+      }
+    };
+  }, [loadFindings]);
+
+  // ============================================================
+  // WORKFLOW ACTION HANDLERS
+  // ============================================================
+
+  const handleUpdateStatus = async (newStatus, resolution) => {
+    const targetId = selectedFinding?._id || selectedFinding?.id || selectedFinding?.finding_id;
+    if (!targetId) return;
+    setWorkflowSubmitting(true);
+    setWorkflowFeedback(null);
+    try {
+      const res = await updateFindingStatus(targetId, newStatus, resolution);
+      const updatedResolution = resolution || (newStatus === "RESOLVED" ? "Resolved" : null);
+      setSelectedFinding((prev) => (prev ? { ...prev, status: newStatus, resolution: updatedResolution } : null));
+      setFindings((prev) =>
+        prev.map((f) =>
+          f.id === targetId || f._id === targetId || f.finding_id === targetId
+            ? { ...f, status: newStatus, resolution: updatedResolution }
+            : f
+        )
+      );
+      setWorkflowFeedback({ type: "success", message: `Status updated to ${newStatus}` });
+    } catch (err) {
+      setWorkflowFeedback({
+        type: "error",
+        message: err?.response?.data?.detail || err?.message || "Failed to update workflow status",
+      });
+    } finally {
+      setWorkflowSubmitting(false);
+    }
+  };
+
+  const handleUpdateAssignee = async (assignedTo) => {
+    const targetId = selectedFinding?._id || selectedFinding?.id || selectedFinding?.finding_id;
+    if (!targetId) return;
+    setWorkflowSubmitting(true);
+    setWorkflowFeedback(null);
+    try {
+      await assignFinding(targetId, assignedTo);
+      setSelectedFinding((prev) => (prev ? { ...prev, assigned_to: assignedTo } : null));
+      setFindings((prev) =>
+        prev.map((f) =>
+          f.id === targetId || f._id === targetId || f.finding_id === targetId
+            ? { ...f, assigned_to: assignedTo }
+            : f
+        )
+      );
+      setWorkflowFeedback({ type: "success", message: `Assigned to ${assignedTo || "unassigned"}` });
+    } catch (err) {
+      setWorkflowFeedback({
+        type: "error",
+        message: err?.response?.data?.detail || err?.message || "Failed to update assignment",
+      });
+    } finally {
+      setWorkflowSubmitting(false);
+    }
+  };
+
+  const handleUpdateNotes = async (notesText) => {
+    const targetId = selectedFinding?._id || selectedFinding?.id || selectedFinding?.finding_id;
+    if (!targetId) return;
+    setWorkflowSubmitting(true);
+    setWorkflowFeedback(null);
+    try {
+      await updateFindingNotes(targetId, notesText);
+      setSelectedFinding((prev) => (prev ? { ...prev, notes: notesText } : null));
+      setFindings((prev) =>
+        prev.map((f) =>
+          f.id === targetId || f._id === targetId || f.finding_id === targetId
+            ? { ...f, notes: notesText }
+            : f
+        )
+      );
+      setWorkflowFeedback({ type: "success", message: "Analyst notes saved successfully" });
+    } catch (err) {
+      setWorkflowFeedback({
+        type: "error",
+        message: err?.response?.data?.detail || err?.message || "Failed to save analyst notes",
+      });
+    } finally {
+      setWorkflowSubmitting(false);
     }
   };
 
@@ -341,6 +454,14 @@ function Findings() {
     }
 
     // Sort
+    if (sortBy === "priority") {
+      result.sort((a, b) => {
+        const scoreA = typeof a.priority_score === "number" ? a.priority_score : -1;
+        const scoreB = typeof b.priority_score === "number" ? b.priority_score : -1;
+        return scoreB - scoreA;
+      });
+    }
+
     if (sortBy === "severity") {
       result.sort(
         (a, b) =>
@@ -420,6 +541,14 @@ function Findings() {
     return String(value || "LOW")
       .toLowerCase()
       .replace(/\s+/g, "-");
+  };
+
+  const priorityClass = (score) => {
+    if (score == null || isNaN(score)) return "p-none";
+    if (score >= 70) return "p-critical";
+    if (score >= 45) return "p-high";
+    if (score >= 25) return "p-medium";
+    return "p-low";
   };
 
   // ============================================================
@@ -604,21 +733,12 @@ function Findings() {
           value={status}
           onChange={(e) => setStatus(e.target.value)}
         >
-          <option value="ALL">
-            All Status
-          </option>
-          <option value="OPEN">
-            Open
-          </option>
-          <option value="REVIEW">
-            Review
-          </option>
-          <option value="PROTECTED">
-            Protected
-          </option>
-          <option value="UNKNOWN">
-            Unknown
-          </option>
+          <option value="ALL">All Status</option>
+          <option value="OPEN">Open</option>
+          <option value="IN_PROGRESS">In Progress</option>
+          <option value="RESOLVED">Resolved</option>
+          <option value="IGNORED">Ignored</option>
+          <option value="NOT_APPLICABLE">Not Applicable</option>
         </select>
 
         <select
@@ -627,6 +747,9 @@ function Findings() {
         >
           <option value="severity">
             Sort: Risk
+          </option>
+          <option value="priority">
+            Sort: Priority
           </option>
           <option value="service">
             Sort: Service
@@ -715,7 +838,7 @@ function Findings() {
           <div className="findings-empty">
             <div className="empty-icon error-state-mark">!</div>
             <h3>Findings could not be loaded</h3>
-            <p>Try refreshing the workspace to retrieve the latest security results.</p>
+            <p>{errorMessage || "Try refreshing the workspace to retrieve the latest security results."}</p>
             <button type="button" className="refresh-findings" onClick={loadFindings}>Try again</button>
           </div>
 
@@ -758,6 +881,13 @@ function Findings() {
                     />
                   </th>
                   <th>Severity</th>
+                  <th
+                    onClick={() => setSortBy("priority")}
+                    style={{ cursor: "pointer" }}
+                    title="Click to sort by Priority Score"
+                  >
+                    Priority {sortBy === "priority" && "▼"}
+                  </th>
                   <th>Finding</th>
                   <th>Service</th>
                   <th>Resource</th>
@@ -796,6 +926,21 @@ function Findings() {
                       >
                         {String(finding.severity || "LOW").toUpperCase()}
                       </span>
+                    </td>
+
+                    <td>
+                      {finding.priority_score != null ? (
+                        <span
+                          className={`priority-badge ${priorityClass(
+                            finding.priority_score
+                          )}`}
+                          title={`Attack-path-aware priority score: ${finding.priority_score}/100`}
+                        >
+                          {finding.priority_score}
+                        </span>
+                      ) : (
+                        <span className="priority-badge p-none">—</span>
+                      )}
                     </td>
 
                     <td>
@@ -948,6 +1093,17 @@ function Findings() {
                   selectedFinding.severity || "LOW"
                 ).toUpperCase()}
               </span>
+
+              {selectedFinding.priority_score != null && (
+                <span
+                  className={`priority-badge large ${priorityClass(
+                    selectedFinding.priority_score
+                  )}`}
+                  title={`Attack-path-aware priority score: ${selectedFinding.priority_score}/100`}
+                >
+                  Priority: {selectedFinding.priority_score}/100
+                </span>
+              )}
 
               <span
                 className={`status-badge-finding large ${String(
@@ -1103,6 +1259,118 @@ function Findings() {
                 <p>{selectedFinding.impact}</p>
               </section>
             )}
+
+            {/* Workflow & Governance */}
+            <section className="workflow-control-section" aria-label="Finding Workflow Management">
+              <h3>Workflow & Governance</h3>
+
+              {/* Status Update */}
+              <div className="workflow-field-group">
+                <label className="workflow-field-label" htmlFor="finding-status-select">
+                  Workflow Status
+                </label>
+                <div className="workflow-input-row">
+                  <select
+                    id="finding-status-select"
+                    className="workflow-select"
+                    value={statusDraft}
+                    onChange={(e) => setStatusDraft(e.target.value)}
+                    disabled={workflowSubmitting}
+                  >
+                    <option value="OPEN">Open</option>
+                    <option value="IN_PROGRESS">In Progress</option>
+                    <option value="RESOLVED">Resolved</option>
+                    <option value="IGNORED">Ignored</option>
+                    <option value="NOT_APPLICABLE">Not Applicable</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="workflow-btn"
+                    onClick={() => handleUpdateStatus(statusDraft, resolutionDraft)}
+                    disabled={workflowSubmitting || statusDraft === selectedFinding.status}
+                  >
+                    {workflowSubmitting ? "Updating..." : "Update Status"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Optional Resolution input if status is RESOLVED */}
+              {statusDraft === "RESOLVED" && (
+                <div className="workflow-field-group">
+                  <label className="workflow-field-label" htmlFor="finding-resolution-input">
+                    Resolution Details
+                  </label>
+                  <input
+                    id="finding-resolution-input"
+                    type="text"
+                    className="workflow-input"
+                    placeholder="Reason or remediation reference..."
+                    value={resolutionDraft}
+                    onChange={(e) => setResolutionDraft(e.target.value)}
+                    disabled={workflowSubmitting}
+                  />
+                </div>
+              )}
+
+              {/* Assignee */}
+              <div className="workflow-field-group">
+                <label className="workflow-field-label" htmlFor="finding-assignee-input">
+                  Assigned To
+                </label>
+                <div className="workflow-input-row">
+                  <input
+                    id="finding-assignee-input"
+                    type="text"
+                    className="workflow-input"
+                    placeholder="User ID, email, or team..."
+                    value={assigneeDraft}
+                    onChange={(e) => setAssigneeDraft(e.target.value)}
+                    disabled={workflowSubmitting}
+                  />
+                  <button
+                    type="button"
+                    className="workflow-btn"
+                    onClick={() => handleUpdateAssignee(assigneeDraft)}
+                    disabled={workflowSubmitting || assigneeDraft === (selectedFinding.assigned_to || "")}
+                  >
+                    {workflowSubmitting ? "Saving..." : "Assign"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Analyst Notes */}
+              <div className="workflow-field-group">
+                <label className="workflow-field-label" htmlFor="finding-notes-textarea">
+                  Analyst Notes
+                </label>
+                <textarea
+                  id="finding-notes-textarea"
+                  className="workflow-textarea"
+                  placeholder="Record investigative notes, risk context, or exceptions..."
+                  value={notesDraft}
+                  onChange={(e) => setNotesDraft(e.target.value)}
+                  disabled={workflowSubmitting}
+                  rows={3}
+                />
+                <div style={{ marginTop: "6px", display: "flex", justifyContent: "flex-end" }}>
+                  <button
+                    type="button"
+                    className="workflow-btn"
+                    onClick={() => handleUpdateNotes(notesDraft)}
+                    disabled={workflowSubmitting || notesDraft === (selectedFinding.notes || "")}
+                  >
+                    {workflowSubmitting ? "Saving..." : "Save Notes"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Feedback banner */}
+              {workflowFeedback && (
+                <div className={`workflow-feedback-alert ${workflowFeedback.type}`} role="alert">
+                  {workflowFeedback.message}
+                </div>
+              )}
+            </section>
 
             {/* Remediation */}
 

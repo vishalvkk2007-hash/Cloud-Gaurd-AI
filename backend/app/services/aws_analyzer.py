@@ -1089,14 +1089,16 @@ def _calculate_risk_breakdown(findings):
     total_risk += review_impact + unknown_impact
     total_risk = round(min(MAX_RISK, total_risk), 2)
 
-    risk_score = round(
+    # Posture Score: 0.0 to 100.0, where 100.0 indicates a healthier security posture.
+    posture_score = round(
         max(0.0, min(100.0, 100.0 - total_risk)),
         2,
     )
 
     return {
         "risk_points": total_risk,
-        "risk_score": risk_score,
+        "posture_score": posture_score,
+        "risk_score": posture_score,  # Backward-compatible alias for posture_score
         "risk_contributions": contributions,
     }
 
@@ -1490,10 +1492,15 @@ def analyze(
     # RETURN
     # ========================================================
 
+    posture_score = risk_model.get("posture_score", risk_score)
+
     return {
 
+        "posture_score":
+            posture_score,
+
         "risk_score":
-            risk_score,
+            posture_score,
 
         "security_level":
             security_level,

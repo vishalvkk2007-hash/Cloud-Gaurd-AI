@@ -419,6 +419,58 @@
 }
 
 /* ============================================================
+   PRIORITY SCORE BADGE
+   ============================================================ */
+
+.priority-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  font-family: monospace, var(--font-mono, monospace);
+  letter-spacing: 0.3px;
+}
+
+.priority-badge.large {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+.priority-badge.p-critical {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.priority-badge.p-high {
+  background: rgba(249, 115, 22, 0.18);
+  color: #fdba74;
+  border: 1px solid rgba(249, 115, 22, 0.35);
+}
+
+.priority-badge.p-medium {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.priority-badge.p-low {
+  background: rgba(16, 185, 129, 0.18);
+  color: #a7f3d0;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.priority-badge.p-none {
+  background: rgba(100, 116, 139, 0.18);
+  color: #94a3b8;
+  border: 1px solid rgba(100, 116, 139, 0.25);
+}
+
+/* ============================================================
    STATUS
    ============================================================ */
 
@@ -439,6 +491,32 @@
 .status-badge-finding.open {
   background: #fee2e2;
   color: #b91c1c;
+}
+
+.status-badge-finding.in_progress,
+.status-badge-finding.in-progress {
+  background: rgba(59, 130, 246, 0.15);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+}
+
+.status-badge-finding.resolved {
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.status-badge-finding.ignored {
+  background: rgba(100, 116, 139, 0.15);
+  color: #cbd5e1;
+  border: 1px solid rgba(100, 116, 139, 0.3);
+}
+
+.status-badge-finding.not_applicable,
+.status-badge-finding.not-applicable {
+  background: rgba(71, 85, 105, 0.15);
+  color: #94a3b8;
+  border: 1px solid rgba(71, 85, 105, 0.3);
 }
 
 .status-badge-finding.review {
@@ -1840,4 +1918,122 @@ tr.row-selected {
 
 .batch-modal-btn.secondary:hover {
   background: rgba(255, 255, 255, 0.06);
+}
+
+/* ============================================================
+   WORKFLOW MANAGEMENT SECTION
+   ============================================================ */
+
+.workflow-control-section {
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+
+.workflow-control-section h3 {
+  margin: 0 0 12px 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--text-secondary, #94a3b8);
+  text-transform: uppercase;
+}
+
+.workflow-field-group {
+  margin-bottom: 14px;
+}
+
+.workflow-field-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+  margin-bottom: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.workflow-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.workflow-select,
+.workflow-input {
+  flex: 1;
+  background: rgba(15, 23, 22, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: var(--text-primary, #f1f5f9);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.workflow-select:focus,
+.workflow-input:focus,
+.workflow-textarea:focus {
+  border-color: #10b981;
+}
+
+.workflow-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(15, 23, 22, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: var(--text-primary, #f1f5f9);
+  font-size: 12px;
+  font-family: inherit;
+  resize: vertical;
+  min-height: 60px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.workflow-btn {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.workflow-btn:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.25);
+  border-color: #10b981;
+}
+
+.workflow-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.workflow-feedback-alert {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  margin-top: 10px;
+}
+
+.workflow-feedback-alert.success {
+  background: rgba(16, 185, 129, 0.12);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.workflow-feedback-alert.error {
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.3);
 }
