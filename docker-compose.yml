@@ -16,10 +16,6 @@ services:
     container_name: cloudguardai-worker
     env_file:
       - ./backend/.env
-    environment:
-      AWS_SHARED_CREDENTIALS_FILE: /root/.aws/credentials
-    volumes:
-      - "${USERPROFILE}/.aws:/root/.aws:ro"
     command: ["python", "worker.py"]
     restart: unless-stopped
 

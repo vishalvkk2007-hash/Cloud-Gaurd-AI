@@ -11,3 +11,4 @@
 *.zip
 *.bak
 *_token.txt
+backend/reports/

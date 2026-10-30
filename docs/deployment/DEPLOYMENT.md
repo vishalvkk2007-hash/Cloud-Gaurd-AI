@@ -88,6 +88,27 @@ services:
     restart: unless-stopped
 ```
 
+### 3.4 Standalone Worker AWS Authentication & Credential Resolution
+
+The background scan worker container operates without mounting host developer directories or storing static credentials:
+
+1. **Host Credential Mount Prohibited**:
+   - Host directory volume mounts (such as `~/.aws` or `${USERPROFILE}/.aws`) are intentionally prohibited. This prevents leaking local developer credentials into containers, eliminates cross-platform path incompatibilities, and satisfies container security best practices.
+2. **Production Deployments (AWS ECS / EKS / EC2)**:
+   - **Zero Static Credentials**: Neither access keys nor secret keys should be placed in container environment files in production.
+   - **Automated IAM Discovery**: The standard Boto3 credential chain automatically resolves credentials in priority order:
+     - ECS Task Roles (`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` / `AWS_CONTAINER_CREDENTIALS_FULL_URI`)
+     - EKS Service Accounts (IRSA / Pod Identity via `AWS_WEB_IDENTITY_TOKEN_FILE`)
+     - EC2 Instance Profiles (IMDSv2)
+3. **Local Development Topology**:
+   - Developers executing `docker compose up` locally supply AWS credentials via `./backend/.env` using standard SDK variables:
+     - `AWS_ACCESS_KEY_ID`
+     - `AWS_SECRET_ACCESS_KEY`
+     - `AWS_SESSION_TOKEN` (if using temporary session credentials or AWS SSO)
+     - `DEFAULT_AWS_REGION` or `AWS_DEFAULT_REGION`
+4. **Customer Multi-Tenant Scanning**:
+   - CloudGuardAI never stores customer AWS keys. The base platform identity uses `sts:AssumeRole` with the customer's onboarding IAM Role ARN and tenant-scoped `ExternalId` condition to acquire short-lived (1-hour) temporary credentials in memory for the duration of the scan.
+
 ---
 
 ## 4. Production Configuration & Environment Variable Schema
@@ -111,10 +132,21 @@ services:
 | `RAZORPAY_KEY_SECRET` | Razorpay API Secret | Masked secret |
 | `RAZORPAY_WEBHOOK_SECRET` | Webhook signature verification secret | High-entropy HMAC key |
 
-### 4.2 Frontend Variable Names
-| Variable Name | Purpose | Example Format / Constraint |
-| :--- | :--- | :--- |
-| `VITE_API_URL` | Backend API base URL consumed by React client | `https://api.cloudguardai.com` |
+### 4.3 Rate Limiting: Single-Instance vs. Multi-Instance Deployment
+
+CloudGuardAI incorporates a distributed-ready, hybrid rate limiting engine:
+
+| Deployment Topology | Configuration Required | Rate Limit Storage | Behavior & Safety Guarantee |
+| :--- | :--- | :--- | :--- |
+| **Local Development / Single Instance** | `REDIS_URL=""` (empty) | In-Memory (Node-local) | Fully functional. Thread-safe in-memory sliding window counters. Rate limits are enforced on the local node. |
+| **Multi-Instance Staging / Production** | `REDIS_URL=redis://cluster:6379/0` | Amazon ElastiCache / Redis | Globally synchronized. Atomic `INCR` + `EXPIRE` ensures attackers cannot bypass rate limits by spraying across different backend pods. |
+
+#### Operational Runbook: Redis Outage & Failover
+- **Fail-Safe Fallback**: If Redis becomes unreachable, CloudGuardAI **never drops legitimate user traffic or crashes**.
+- **Automated Degradation**: Requests immediately fall back to the thread-safe local in-memory limiter.
+- **Operator Visibility**: A warning is logged (throttled to once per 60 seconds) indicating `Redis rate-limiting backend unavailable`.
+- **Response Inspection**: Every mutating response returns the header `X-RateLimit-Backend: redis` or `X-RateLimit-Backend: memory`, allowing operations teams to immediately verify if distributed coordination is active.
+- **Readiness Probe**: `GET /health/ready` exposes `"rate_limiter": {"backend": "redis"|"memory", "mode": "distributed"|"local_in_memory", "multi_instance_safe": true|false}` without disclosing connection URLs or credentials.
 
 ---
 
@@ -205,7 +237,34 @@ If critical defects or error spikes occur:
 
 ---
 
-## 8. Security Guardrails & Troubleshooting
+## 8. Customer AWS Cross-Account Onboarding Automation
+
+CloudGuardAI provides turnkey, audited Infrastructure-as-Code templates for customer AWS account onboarding:
+
+### 8.1 Template Assets
+- **AWS CloudFormation**: `templates/cloudformation/cloudguardai-onboarding.yaml`
+- **Terraform Module**: `templates/terraform/` (`main.tf`, `variables.tf`, `outputs.tf`)
+
+### 8.2 Security Guardrails Built Into Templates
+1. **Strict AssumeRole with ExternalId**:
+   ```yaml
+   Condition:
+     StringEquals:
+       "sts:ExternalId": !Ref ExternalId
+   ```
+   Eliminates Confused Deputy attacks by requiring the tenant's exact cryptographic external ID.
+2. **Restricted Principals**: Only allows assumption by CloudGuardAI's trusted scanner account ARN, never wildcard (`*`).
+3. **Zero Static Credentials**: Never provisions `AWS::IAM::AccessKey` or IAM users.
+4. **Read-Only by Default**: Defaults to read-only posture discovery (EC2, S3, IAM, RDS, CloudTrail).
+5. **Explicit Deny on Destructive Actions**: When active remediation controls are enabled, destructive operations (`ec2:TerminateInstances`, `s3:DeleteBucket`, `iam:DeleteUser`, etc.) are explicitly Denied.
+
+### 8.3 Customer Revocation and Update Runbook
+- **To Revoke Access**: Delete the CloudFormation stack or run `terraform destroy` in the customer AWS account. Access is revoked instantly.
+- **To Update Permissions**: Modify the stack parameter `EnableRemediationPermissions` from `false` to `true` to enable remediation, or vice versa to revert to read-only.
+
+---
+
+## 9. Security Guardrails & Troubleshooting
 
 1. **Zero Auto-Remediation on Deploy**:
    - CloudGuardAI strictly prohibits automated execution of cloud mutations during deployment or application startup.
@@ -216,3 +275,4 @@ If critical defects or error spikes occur:
    - *503 on `/health/ready`*: Check MongoDB Atlas network access list and replica set primary election status.
    - *401 on API endpoints*: Verify clock drift on client / server and validate JWT expiry timestamps.
    - *AWS Scan Failures*: Confirm customer's IAM Role ARN trust policy still permits `sts:AssumeRole` from CloudGuardAI's AWS Account ID and External ID.
+   - *Rate Limiting Inconsistency Across Pods*: Verify `REDIS_URL` is set and Redis cluster is accessible; inspect `X-RateLimit-Backend` header.

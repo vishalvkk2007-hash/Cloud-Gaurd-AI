@@ -23,6 +23,8 @@ SENSITIVE_KEYS = {
     "password",
     "passwd",
     "secret",
+    "secret_key",
+    "jwt_secret_key",
     "token",
     "access_token",
     "refresh_token",
@@ -31,11 +33,16 @@ SENSITIVE_KEYS = {
     "set-cookie",
     "api_key",
     "apikey",
+    "gemini_api_key",
     "client_secret",
     "aws_access_key_id",
     "aws_secret_access_key",
     "aws_session_token",
     "private_key",
+    "external_id_salt",
+    "salt",
+    "razorpay_key_secret",
+    "razorpay_webhook_secret",
 }
 
 LOGGER_NAME = "cloudguardai"
@@ -45,10 +52,24 @@ LOG_FILE = os.getenv("LOG_FILE", "").strip()
 
 def _sanitize(value: Any, key: str | None = None) -> Any:
     """Recursively remove/replace sensitive values before logging."""
-    if key and key.lower().replace("-", "_") in {
-        item.replace("-", "_") for item in SENSITIVE_KEYS
-    }:
-        return "[REDACTED]"
+    if key:
+        norm_key = key.lower().replace("-", "_")
+        if (
+            norm_key in SENSITIVE_KEYS
+            or any(
+                norm_key.endswith(sfx)
+                for sfx in (
+                    "_secret",
+                    "_token",
+                    "_password",
+                    "_passwd",
+                    "_api_key",
+                    "_private_key",
+                )
+            )
+            or "salt" in norm_key
+        ):
+            return "[REDACTED]"
 
     if isinstance(value, dict):
         return {str(k): _sanitize(v, str(k)) for k, v in value.items()}
