@@ -341,3 +341,87 @@ test("fitToViewport enforces clamping bounds and pan centering", () => {
   const tinyFit = fitToViewport(800, 600, tinyLayout);
   assert.equal(tinyFit.zoom, 1.1);
 });
+
+test("buildGraphLayout preserves all 181 nodes and relationships without overlap in enterprise topology", () => {
+  const nodes = [];
+  const edges = [];
+
+  // Tier 0 (2 nodes)
+  nodes.push({ node_id: "internet-gateway-public", node_type: "INTERNET" });
+  nodes.push({ node_id: "aws-account-root", node_type: "AWS_ACCOUNT" });
+
+  // Tier 1 (12 nodes)
+  for (let i = 0; i < 3; i++) {
+    nodes.push({ node_id: `vpc-prod-0${i}`, node_type: "VPC" });
+    edges.push({ source: "internet-gateway-public", target: `vpc-prod-0${i}`, relationship_type: "CONNECTED_TO", verified: true });
+  }
+  for (let i = 0; i < 9; i++) {
+    nodes.push({ node_id: `subnet-app-0${i}`, node_type: "SUBNET" });
+    edges.push({ source: `vpc-prod-0${i % 3}`, target: `subnet-app-0${i}`, relationship_type: "CONTAINS", verified: true });
+  }
+
+  // Tier 2 (20 nodes)
+  for (let i = 0; i < 20; i++) {
+    nodes.push({ node_id: `sg-firewall-0${i}`, node_type: "SECURITY_GROUP" });
+    edges.push({ source: `subnet-app-0${i % 9}`, target: `sg-firewall-0${i}`, relationship_type: "PROTECTS", verified: true });
+  }
+
+  // Tier 3 (80 nodes: 40 EC2, 10 Lambda, 15 RDS, 15 S3)
+  for (let i = 0; i < 40; i++) {
+    nodes.push({ node_id: `i-0a8b9c${i}`, node_type: "EC2" });
+    edges.push({ source: `sg-firewall-0${i % 20}`, target: `i-0a8b9c${i}`, relationship_type: "EXPOSES", verified: true });
+  }
+  for (let i = 0; i < 10; i++) nodes.push({ node_id: `arn:aws:lambda:fn-${i}`, node_type: "LAMBDA" });
+  for (let i = 0; i < 15; i++) nodes.push({ node_id: `rds-cluster-db-${i}`, node_type: "RDS" });
+  for (let i = 0; i < 15; i++) nodes.push({ node_id: `s3-data-bucket-${i}`, node_type: "S3" });
+
+  // Tier 4 (40 nodes: 25 Roles, 15 Policies)
+  for (let i = 0; i < 25; i++) {
+    nodes.push({ node_id: `role-service-${i}`, node_type: "IAM_ROLE" });
+    edges.push({ source: `i-0a8b9c${i % 40}`, target: `role-service-${i}`, relationship_type: "ASSUMES_ROLE", verified: true });
+  }
+  for (let i = 0; i < 15; i++) {
+    nodes.push({ node_id: `policy-sec-${i}`, node_type: "IAM_POLICY" });
+    edges.push({ source: `role-service-${i % 25}`, target: `policy-sec-${i}`, relationship_type: "GRANTS", verified: true });
+  }
+
+  // Tier 5 (27 findings)
+  for (let i = 0; i < 27; i++) {
+    nodes.push({ node_id: `finding-cve-${i}`, node_type: "FINDING" });
+    edges.push({ source: `i-0a8b9c${i % 40}`, target: `finding-cve-${i}`, relationship_type: "EXPOSES", verified: true });
+  }
+
+  assert.equal(nodes.length, 181);
+  assert.equal(edges.length, 139);
+
+  const layout = buildGraphLayout(nodes, edges);
+
+  // 1. All 181 input nodes represented
+  assert.equal(layout.nodes.length, 181);
+  assert.equal(layout.positions.size, 181);
+
+  // 2. All 139 edges preserved and reference valid placed nodes
+  assert.equal(layout.edges.length, 139);
+  layout.edges.forEach((edge) => {
+    assert.ok(layout.positions.has(edge.source));
+    assert.ok(layout.positions.has(edge.target));
+  });
+
+  // 3. Zero coordinate collisions
+  const placed = Array.from(layout.positions.entries());
+  for (let i = 0; i < placed.length; i++) {
+    for (let j = i + 1; j < placed.length; j++) {
+      const [idA, posA] = placed[i];
+      const [idB, posB] = placed[j];
+      const xOverlap = posA.x < posB.x + NODE_WIDTH && posA.x + NODE_WIDTH > posB.x;
+      const yOverlap = posA.y < posB.y + NODE_HEIGHT && posA.y + NODE_HEIGHT > posB.y;
+      assert.ok(!(xOverlap && yOverlap), `Collision between ${idA} and ${idB}`);
+    }
+  }
+
+  // 4. Initial legible viewport fits at readable zoom >= 0.70 with positive framing
+  const legibleFit = fitToViewport(1000, 600, layout, { initialView: true, minZoom: 0.72 });
+  assert.ok(legibleFit.zoom >= 0.70);
+  assert.ok(legibleFit.pan.x >= 0, "Initial panX must not push nodes off screen");
+  assert.ok(legibleFit.pan.y >= 0, "Initial panY must not push nodes off screen");
+});

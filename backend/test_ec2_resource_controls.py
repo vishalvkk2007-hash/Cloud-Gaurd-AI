@@ -5,7 +5,7 @@
 
 from datetime import datetime, timezone
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 from bson import ObjectId
 from botocore.exceptions import BotoCoreError, ClientError
@@ -1248,6 +1248,7 @@ class TestEC2ResourceMutationControls(unittest.TestCase):
         mock_assume_role.assert_called_once_with(
             self.mock_account["role_arn"],
             region="ap-south-1",
+            external_id=ANY,
         )
 
     # --------------------------------------------------------

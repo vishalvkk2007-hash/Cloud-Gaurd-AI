@@ -641,6 +641,99 @@ class TestAWSConnectionVerification(unittest.TestCase):
         detail = self._get_error_detail(res)
         self.assertIn("role_arn is required", detail)
 
+    # --------------------------------------------------------
+    # STEP 5: Strict ExternalId Enforcement & Fail-Closed Tests
+    # --------------------------------------------------------
+
+    @patch("app.services.aws_connection.boto3.client")
+    def test_assume_aws_role_missing_external_id_fails_closed(self, mock_boto_client):
+        """assume_aws_role with external_id=None raises ValueError and prevents STS call."""
+        with self.assertRaises(ValueError) as ctx:
+            assume_aws_role(self.role_arn, external_id=None)
+        self.assertIn("AWS ExternalId is required", str(ctx.exception))
+        mock_boto_client.assert_not_called()
+
+    @patch("app.services.aws_connection.boto3.client")
+    def test_assume_aws_role_empty_external_id_fails_closed(self, mock_boto_client):
+        """assume_aws_role with empty string external_id raises ValueError and prevents STS call."""
+        with self.assertRaises(ValueError) as ctx:
+            assume_aws_role(self.role_arn, external_id="")
+        self.assertIn("AWS ExternalId is required", str(ctx.exception))
+        mock_boto_client.assert_not_called()
+
+    @patch("app.services.aws_connection.boto3.client")
+    def test_assume_aws_role_whitespace_external_id_fails_closed(self, mock_boto_client):
+        """assume_aws_role with whitespace-only external_id raises ValueError and prevents STS call."""
+        for ws_val in ["   ", "\t\t", "\n  \r\n"]:
+            with self.subTest(ws_val=ws_val):
+                with self.assertRaises(ValueError) as ctx:
+                    assume_aws_role(self.role_arn, external_id=ws_val)
+                self.assertIn("AWS ExternalId is required", str(ctx.exception))
+                mock_boto_client.assert_not_called()
+
+    @patch("app.services.aws_connection.boto3.client")
+    def test_assume_aws_role_non_string_external_id_fails_closed(self, mock_boto_client):
+        """assume_aws_role with non-string external_id raises ValueError and prevents STS call."""
+        for bad_val in [12345, ["ext_id"], {"key": "val"}, True]:
+            with self.subTest(bad_val=bad_val):
+                with self.assertRaises(ValueError) as ctx:
+                    assume_aws_role(self.role_arn, external_id=bad_val)
+                self.assertIn("AWS ExternalId is required", str(ctx.exception))
+                mock_boto_client.assert_not_called()
+
+    @patch("app.services.aws_connection.boto3.Session")
+    @patch("app.services.aws_connection.boto3.client")
+    def test_assume_aws_role_valid_external_id_passed_to_sts(self, mock_boto_client, mock_boto_session):
+        """assume_aws_role with valid external_id passes trimmed value to STS AssumeRole."""
+        mock_sts = MagicMock()
+        mock_sts.assume_role.return_value = {
+            "Credentials": {
+                "AccessKeyId": "ASIA_TEST_VALID_KEY",
+                "SecretAccessKey": "SECRET_TEST_VALID",
+                "SessionToken": "TOKEN_TEST_VALID",
+            }
+        }
+        mock_boto_client.return_value = mock_sts
+        mock_session_inst = MagicMock()
+        mock_boto_session.return_value = mock_session_inst
+
+        session = assume_aws_role(
+            self.role_arn,
+            region="ap-south-1",
+            session_name="CloudGuardAI-Scanner",
+            external_id="  cg_valid_ext_12345  ",
+        )
+        self.assertIsNotNone(session)
+        mock_sts.assume_role.assert_called_once()
+        call_kwargs = mock_sts.assume_role.call_args[1]
+        self.assertEqual(call_kwargs["ExternalId"], "cg_valid_ext_12345")
+        self.assertEqual(call_kwargs["RoleArn"], self.role_arn)
+        self.assertEqual(call_kwargs["RoleSessionName"], "CloudGuardAI-Scanner")
+
+    @patch("app.services.aws_connection.boto3.client")
+    def test_verify_aws_role_connection_invalid_external_id_fails_closed(self, mock_boto_client):
+        """verify_aws_role_connection with missing/whitespace external_id raises ValueError."""
+        for invalid_ext in [None, "", "    "]:
+            with self.subTest(invalid_ext=invalid_ext):
+                with self.assertRaises(ValueError) as ctx:
+                    verify_aws_role_connection(
+                        role_arn=self.role_arn,
+                        expected_account_id=self.aws_account_num,
+                        external_id=invalid_ext,
+                    )
+                self.assertIn("AWS ExternalId is required", str(ctx.exception))
+                mock_boto_client.assert_not_called()
+
+    def test_external_id_error_does_not_reveal_sensitive_data(self):
+        """Error messages for missing or invalid ExternalId do not contain credentials or tokens."""
+        with self.assertRaises(ValueError) as ctx:
+            assume_aws_role(self.role_arn, external_id="")
+        msg = str(ctx.exception)
+        self.assertNotIn("ASIA", msg)
+        self.assertNotIn("secret", msg.lower())
+        self.assertNotIn("token", msg.lower())
+        self.assertNotIn(self.role_arn, msg)
+
 
 if __name__ == "__main__":
     unittest.main()

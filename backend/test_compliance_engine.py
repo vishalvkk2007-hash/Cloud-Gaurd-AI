@@ -157,8 +157,8 @@ assert result5["status"] != "COMPLIANT"
 
 
 print("\n[PASS] ALL COMPLIANCE ENGINE TESTS PASSED")
-print("✓ PASS handling")
-print("✓ FAIL handling")
-print("✓ REVIEW handling")
-print("✓ Empty evidence → NOT_ASSESSED")
-print("✓ Duplicate control worst-state handling")
+print("[OK] PASS handling")
+print("[OK] FAIL handling")
+print("[OK] REVIEW handling")
+print("[OK] Empty evidence -> NOT_ASSESSED")
+print("[OK] Duplicate control worst-state handling")

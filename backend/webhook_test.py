@@ -7,44 +7,50 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-body = '{"event":"cloudguardai.idempotency_test","payload":{}}'
 
-secret = os.getenv("RAZORPAY_WEBHOOK_SECRET", "").strip()
+def main():
+    body = '{"event":"cloudguardai.idempotency_test","payload":{}}'
 
-if not secret:
-    print("ERROR: RAZORPAY_WEBHOOK_SECRET is not configured")
-    raise SystemExit(1)
+    secret = os.getenv("RAZORPAY_WEBHOOK_SECRET", "").strip()
 
-signature = hmac.new(
-    secret.encode(),
-    body.encode(),
-    hashlib.sha256
-).hexdigest()
+    if not secret:
+        print("ERROR: RAZORPAY_WEBHOOK_SECRET is not configured")
+        raise SystemExit(1)
 
-headers = {
-    "Content-Type": "application/json",
-    "X-Razorpay-Signature": signature,
-    "X-Razorpay-Event-Id": "cloudguardai-idempotency-test-001"
-}
+    signature = hmac.new(
+        secret.encode(),
+        body.encode(),
+        hashlib.sha256
+    ).hexdigest()
 
-print("Sending FIRST request...")
-r1 = requests.post(
-    "http://127.0.0.1:8000/webhooks/razorpay",
-    data=body,
-    headers=headers
-)
+    headers = {
+        "Content-Type": "application/json",
+        "X-Razorpay-Signature": signature,
+        "X-Razorpay-Event-Id": "cloudguardai-idempotency-test-001"
+    }
 
-print("FIRST:", r1.status_code)
-print(r1.text)
+    print("Sending FIRST request...")
+    r1 = requests.post(
+        "http://127.0.0.1:8000/webhooks/razorpay",
+        data=body,
+        headers=headers
+    )
 
-time.sleep(1)
+    print("FIRST:", r1.status_code)
+    print(r1.text)
 
-print("\nSending SECOND request with SAME event ID...")
-r2 = requests.post(
-    "http://127.0.0.1:8000/webhooks/razorpay",
-    data=body,
-    headers=headers
-)
+    time.sleep(1)
 
-print("SECOND:", r2.status_code)
-print(r2.text)
+    print("\nSending SECOND request with SAME event ID...")
+    r2 = requests.post(
+        "http://127.0.0.1:8000/webhooks/razorpay",
+        data=body,
+        headers=headers
+    )
+
+    print("SECOND:", r2.status_code)
+    print(r2.text)
+
+
+if __name__ == "__main__":
+    main()

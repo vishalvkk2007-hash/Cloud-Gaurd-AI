@@ -91,7 +91,7 @@ print(
 # TEST 3 - ESCALATE TO CRITICAL
 # ============================================================
 
-print("\n[4] Escalating finding from HIGH → CRITICAL...")
+print("\n[4] Escalating finding from HIGH -> CRITICAL...")
 
 critical_id = create_alert(
     title="Test Security Risk Escalated",

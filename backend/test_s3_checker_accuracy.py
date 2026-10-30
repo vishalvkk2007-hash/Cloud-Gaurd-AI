@@ -3,7 +3,7 @@
 # Unit Tests with Isolated Mocks (Zero AWS Live Changes)
 # ============================================================
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import unittest
 from unittest.mock import MagicMock, patch
 from botocore.exceptions import ClientError, EndpointConnectionError
@@ -262,8 +262,8 @@ class TestS3CheckerAccuracy(unittest.TestCase):
     def test_failed_or_partial_scans_do_not_resolve_findings(self):
         """10. Failed or partial scans do not resolve existing findings."""
         scan_id = "test-scan-reconcile-001"
-        scan_start = datetime.utcnow() - timedelta(minutes=5)
-        scan_end = datetime.utcnow()
+        scan_start = datetime.now(timezone.utc) - timedelta(minutes=5)
+        scan_end = datetime.now(timezone.utc)
         fid = "CG-TEST-RECONCILE-S3"
 
         # Setup test finding and completed remediation
@@ -505,7 +505,7 @@ class TestScanHistoryAndInspectionAPI(unittest.TestCase):
 
         mock_s3 = MagicMock()
         mock_s3.list_buckets.return_value = {
-            "Buckets": [{"Name": "test-persisted-bucket", "CreationDate": datetime.utcnow()}]
+            "Buckets": [{"Name": "test-persisted-bucket", "CreationDate": datetime.now(timezone.utc)}]
         }
         mock_s3.get_bucket_location.return_value = {"LocationConstraint": None}
         mock_s3.get_public_access_block.return_value = {
@@ -769,8 +769,8 @@ class TestScanHistoryAndInspectionAPI(unittest.TestCase):
         mock_s3 = MagicMock()
         mock_s3.list_buckets.return_value = {
             "Buckets": [
-                {"Name": "corp-finance-vault", "CreationDate": datetime.utcnow()},
-                {"Name": "corp-public-assets", "CreationDate": datetime.utcnow()},
+                {"Name": "corp-finance-vault", "CreationDate": datetime.now(timezone.utc)},
+                {"Name": "corp-public-assets", "CreationDate": datetime.now(timezone.utc)},
             ]
         }
         def fake_get_bucket_location(Bucket=None, **kwargs):

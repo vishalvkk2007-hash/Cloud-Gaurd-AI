@@ -47,7 +47,15 @@ class TestPhase7DScanAccuracy(unittest.TestCase):
         self.app.include_router(dashboard_router, prefix="/dashboard")
         self.client = TestClient(self.app)
 
+        # Mock external Gemini AI call to prevent 30s network timeouts and ensure unit test isolation
+        self._ask_gemini_patcher = patch(
+            "app.api.cloud.ask_gemini",
+            return_value="Mocked AI security analysis for unit test",
+        )
+        self.mock_ask_gemini = self._ask_gemini_patcher.start()
+
     def tearDown(self):
+        self._ask_gemini_patcher.stop()
         self.app.dependency_overrides.clear()
 
     # ========================================================
