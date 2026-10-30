@@ -364,7 +364,7 @@ def _build_graph_analysis(
 
     has_internet_node = any(
         isinstance(node, dict)
-        and str(node.get("type") or "").upper() == "INTERNET"
+        and str(node.get("type") or "").upper() in {"INTERNET", "PUBLIC_INTERNET"}
         for node in nodes
     )
 
@@ -417,29 +417,95 @@ def _build_graph_analysis(
         for edge in edges
     )
 
+    # Detailed stage inspection across verified edges
+    verified_edge_list = _verified_edges(edges)
+    verified_internet_exposes = [
+        e for e in verified_edge_list
+        if _normalize_relationship_type(e.get("relationship_type")) == "EXPOSES"
+        and any("INTERNET" in str(e.get(k) or "").upper() for k in ("source", "target"))
+    ]
+    exposed_sg_targets = {
+        str(e.get("target") or "") for e in verified_internet_exposes
+        if e.get("target")
+    }
+    exposed_compute_targets = {
+        str(e.get("target") or "") for e in verified_edge_list
+        if _normalize_relationship_type(e.get("relationship_type")) == "EXPOSES"
+        and str(e.get("source") or "") in exposed_sg_targets
+        and e.get("target")
+    }
+    compute_with_role_targets = {
+        str(e.get("target") or "") for e in verified_edge_list
+        if _normalize_relationship_type(e.get("relationship_type")) == "ASSUMES_ROLE"
+        and (str(e.get("source") or "") in exposed_compute_targets or not exposed_compute_targets)
+        and e.get("target")
+    }
+    privileged_identities = [
+        n for n in nodes
+        if isinstance(n, dict)
+        and (
+            n.get("privilege_escalation")
+            or str(n.get("type") or "").upper() in {"IAM_ROLE", "IAM_USER", "IAM_POLICY"}
+        )
+    ]
+
     # Diagnostic state is descriptive only.
-    # It never changes attack-path detection.
+    # It explains the evidence available to the deterministic graph engine.
     if attack_paths:
         analysis_state = "PATHS_DETECTED"
+        zero_path_category = "NONE"
+        zero_path_reason = "PATHS_VERIFIED"
+        zero_path_explanation = f"{len(attack_paths)} evidence-backed attack path(s) verified across the topology."
+        topology_break_point = None
     elif not nodes:
         analysis_state = "NO_GRAPH_DATA"
-    elif not has_internet_node:
-        analysis_state = "NO_INTERNET_ENTRY_NODE"
-    elif not has_compute_or_network_node:
-        analysis_state = "NO_COMPUTE_OR_NETWORK_STAGE"
-    elif not has_identity_node:
-        analysis_state = "NO_IDENTITY_STAGE"
-    elif not has_verified_exposes:
-        analysis_state = "NO_VERIFIED_EXPOSURE_EDGE"
-    elif not has_verified_identity_relationship:
-        analysis_state = "NO_VERIFIED_IDENTITY_EDGE"
+        zero_path_category = "MISSING_EVIDENCE"
+        zero_path_reason = "NO_GRAPH_DATA"
+        zero_path_explanation = "No infrastructure nodes or scan findings were found for this account."
+        topology_break_point = {"stage": "INVENTORY", "description": "No graph nodes available"}
     elif not discovery_complete:
         analysis_state = "DISCOVERY_INCOMPLETE"
+        zero_path_category = "MISSING_EVIDENCE"
+        zero_path_reason = "DISCOVERY_INCOMPLETE"
+        zero_path_explanation = "AWS relationship discovery was incomplete or encountered permission errors during scanning."
+        topology_break_point = {"stage": "DISCOVERY", "description": "Relationship telemetry incomplete"}
+    elif not has_internet_node or not has_verified_exposes:
+        analysis_state = "NO_VERIFIED_EXPOSURE_EDGE"
+        zero_path_category = "GENUINELY_ABSENT"
+        zero_path_reason = "NO_PUBLIC_INGRESS"
+        zero_path_explanation = "No public internet entry point or verified 0.0.0.0/0 exposure edges exist. Infrastructure is not publicly reachable."
+        topology_break_point = {"stage": "INGRESS", "description": "No public internet exposure"}
+    elif len(exposed_sg_targets) > 0 and len(exposed_compute_targets) == 0:
+        analysis_state = "UNATTACHED_SECURITY_GROUPS"
+        zero_path_category = "INCOMPLETE_TOPOLOGY"
+        zero_path_reason = "STANDALONE_SECURITY_GROUPS_NOT_ATTACHED"
+        zero_path_explanation = f"Found {len(exposed_sg_targets)} internet-exposed security groups, but none are attached to active compute workloads. An unattached security group alone cannot form an attack chain."
+        topology_break_point = {"stage": "WORKLOAD_ATTACHMENT", "description": "Security groups not attached to compute workloads"}
+    elif len(exposed_compute_targets) > 0 and len(compute_with_role_targets) == 0:
+        analysis_state = "NO_COMPUTE_TO_ROLE_LINK"
+        zero_path_category = "INCOMPLETE_TOPOLOGY"
+        zero_path_reason = "COMPUTE_HAS_NO_IAM_ROLE"
+        zero_path_explanation = f"Found {len(exposed_sg_targets)} internet-exposed security groups attached to {len(exposed_compute_targets)} EC2 instances, and {len(privileged_identities)} privileged IAM identities. However, none of the exposed EC2 instances have an IAM Instance Profile or assume a role. Workloads are isolated from privileged cloud credentials."
+        topology_break_point = {"stage": "IDENTITY_ASSUMPTION", "description": "Exposed EC2 instances have no IAM instance profile attached"}
+    elif not has_identity_node or len(privileged_identities) == 0:
+        analysis_state = "NO_PRIVILEGED_IDENTITY"
+        zero_path_category = "GENUINELY_ABSENT"
+        zero_path_reason = "NO_PRIVILEGED_TARGET"
+        zero_path_explanation = "Exposed compute workloads exist, but no high-privilege IAM roles or escalation targets were detected."
+        topology_break_point = {"stage": "PRIVILEGED_TARGET", "description": "No high-value privileged identity target exists"}
     else:
         analysis_state = "NO_COMPLETE_VERIFIED_ATTACK_PATH"
+        zero_path_category = "INCOMPLETE_TOPOLOGY"
+        zero_path_reason = "CHAIN_NOT_FULLY_CONNECTED"
+        zero_path_explanation = "Exposure and identity stages exist, but verified AWS relationship evidence does not form a complete, unbroken chain from ingress to high-value target."
+        topology_break_point = {"stage": "RELATIONSHIP_CHAIN", "description": "No verified transitive path connects entry to target"}
 
     return {
         "analysis_state": analysis_state,
+        "zero_path_category": zero_path_category,
+        "zero_path_reason": zero_path_reason,
+        "zero_path_explanation": zero_path_explanation,
+        "topology_break_point": topology_break_point,
         "graph_source": source,
         "scan_graph_schema_version": schema_version,
         "graph_engine_version": graph.get(
@@ -471,6 +537,10 @@ def _build_graph_analysis(
             "verified_identity_relationship_present": (
                 has_verified_identity_relationship
             ),
+            "exposed_security_group_count": len(exposed_sg_targets),
+            "exposed_compute_instance_count": len(exposed_compute_targets),
+            "compute_with_role_count": len(compute_with_role_targets),
+            "privileged_identity_count": len(privileged_identities),
         },
         "attack_path_count": len(attack_paths),
     }

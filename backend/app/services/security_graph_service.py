@@ -5,7 +5,7 @@
 # ============================================================
 
 from collections import defaultdict, deque
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from app.models.finding import get_graph_findings
@@ -281,13 +281,25 @@ def _safe_list(value: Any, limit: int = 100) -> List[Any]:
 # Stable Node Identity
 # ============================================================
 
+def _normalize_resource_id(identifier: Any) -> str:
+    """Normalize resource identifier to canonical form while preserving ARNs where required."""
+    raw = _text(identifier)
+    if not raw:
+        return "unknown"
+    if raw.startswith("arn:aws:"):
+        for prefix in (":instance/", ":security-group/", ":volume/", ":vpc/", ":subnet/"):
+            if prefix in raw:
+                return raw.split(prefix)[-1]
+    return raw
+
+
 def _node_id(
     node_type: str,
     identifier: Any,
     account_id: Optional[str] = None,
 ) -> str:
     node_type = _upper(node_type, "RESOURCE").replace(" ", "_")
-    identifier = _text(identifier, "unknown")
+    identifier = _normalize_resource_id(identifier)
 
     # Account context prevents accidental cross-account collisions.
     account = _text(account_id, "unknown")
@@ -1002,7 +1014,7 @@ def build_security_graph(
         "graph": {
             "engine_version": GRAPH_ENGINE_VERSION,
             "attack_path_version": ATTACK_PATH_VERSION,
-            "generated_at": datetime.utcnow().isoformat() + "Z",
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "account_id": _text(account_id) or None,
             "nodes": list(nodes.values()),
             "edges": list(edges.values()),
@@ -1110,7 +1122,7 @@ def _path_has_required_stages(path_nodes: List[Dict[str, Any]]) -> bool:
     types = {node.get("type") for node in path_nodes}
 
     return (
-        "INTERNET" in types
+        bool(types.intersection({"INTERNET", "PUBLIC_INTERNET"}))
         and bool(types.intersection({
             "EC2",
             "RDS_INSTANCE",
@@ -1127,7 +1139,7 @@ def _attack_path_category(path_nodes: List[Dict[str, Any]]) -> str:
     types = {node.get("type") for node in path_nodes}
 
     if (
-        "INTERNET" in types
+        bool(types.intersection({"INTERNET", "PUBLIC_INTERNET"}))
         and types.intersection(HIGH_VALUE_IDENTITY_TYPES)
     ):
         return "INTERNET_TO_PRIVILEGED_IDENTITY"
@@ -1142,7 +1154,7 @@ def _path_explanation(path_nodes: List[Dict[str, Any]]) -> str:
     types = {node.get("type") for node in path_nodes}
 
     if (
-        "INTERNET" in types
+        bool(types.intersection({"INTERNET", "PUBLIC_INTERNET"}))
         and types.intersection(HIGH_VALUE_IDENTITY_TYPES)
     ):
         return (
@@ -1199,7 +1211,8 @@ def analyze_attack_paths(
     internet_nodes = [
         node["id"]
         for node in nodes
-        if node.get("type") == "INTERNET"
+        if node.get("type") in {"INTERNET", "PUBLIC_INTERNET"}
+        or str(node.get("id") or "").upper() in {"INTERNET", "PUBLIC_INTERNET"}
     ]
 
     privileged_nodes = [
