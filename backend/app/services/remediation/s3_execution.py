@@ -326,10 +326,16 @@ def execute_s3_block_public_access(
                 audit_recorded=True,
             )
 
+        external_id = str(account.get("external_id") or "").strip()
+        if not external_id:
+            from app.models.aws_account import ensure_external_id
+            external_id = ensure_external_id(account.get("_id"), organization_id)
+
         session = assume_aws_role(
             role_arn=role_arn,
             region=region,
             session_name=f"CloudGuardAI-S3BPA-{str(remediation.get('_id', ''))[:24]}",
+            external_id=external_id,
         )
         verify_aws_account(session, expected_account_id)
 
@@ -429,6 +435,16 @@ def execute_s3_block_public_access(
         if not update_execution_result(
             remediation["_id"],
             user_id,
+            before_state={
+                "resource_id": bucket,
+                "public_access_block": before_configuration,
+                "captured_at": "pre-execution",
+                "reversible": True,
+                "rollback_note": (
+                    "Rollback is possible by restoring the before_state "
+                    "public_access_block configuration via s3:PutPublicAccessBlock."
+                ),
+            },
             after_state=after_state,
             verification=verification,
             organization_id=organization_id,

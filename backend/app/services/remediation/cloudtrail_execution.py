@@ -199,7 +199,17 @@ def execute_cloudtrail_enable_logging(
                 audit_recorded=True,
             )
 
-        session = assume_aws_role(role_arn=role_arn, region=region, session_name=f"CloudGuardAI-CloudTrail-{str(remediation.get('_id', ''))[:24]}")
+        external_id = str(account.get("external_id") or "").strip()
+        if not external_id:
+            from app.models.aws_account import ensure_external_id
+            external_id = ensure_external_id(account.get("_id"), organization_id)
+
+        session = assume_aws_role(
+            role_arn=role_arn,
+            region=region,
+            session_name=f"CloudGuardAI-CloudTrail-{str(remediation.get('_id', ''))[:24]}",
+            external_id=external_id,
+        )
         verify_aws_account(session, expected_account_id)
         describe_client = session.client("cloudtrail", region_name=region, config=AWS_CONFIG)
         trail, aws_request_id = _load_trail(describe_client, trail_name, expected_account_id)
@@ -230,7 +240,15 @@ def execute_cloudtrail_enable_logging(
 
         after_state = {"success": True, "resource_id": trail_name, "is_logging": True}
         verification = {"verified": True, "expected_is_logging": True, "observed_is_logging": True}
-        if not update_execution_result(remediation["_id"], user_id, after_state=after_state, verification=verification, organization_id=organization_id):
+        before_state = {
+            "resource_id": trail_name,
+            "trail_arn": trail["TrailARN"],
+            "is_logging": False,
+            "captured_at": "pre-execution",
+            "reversible": True,
+            "rollback_action": "stop_logging",
+        }
+        if not update_execution_result(remediation["_id"], user_id, before_state=before_state, after_state=after_state, verification=verification, organization_id=organization_id):
             raise CloudTrailEnableLoggingError(status_code=500, code="RESULT_PERSISTENCE_FAILED", category="WORKFLOW_PERSISTENCE", message="CloudTrail state was verified but the remediation result could not be saved.")
         if not transition_to_completed(remediation["_id"], user_id, organization_id=organization_id):
             raise CloudTrailEnableLoggingError(status_code=500, code="COMPLETION_TRANSITION_FAILED", category="WORKFLOW_PERSISTENCE", message="CloudTrail state was verified but the remediation could not be completed.")

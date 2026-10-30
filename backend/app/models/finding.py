@@ -10,6 +10,7 @@ from bson import ObjectId
 from bson.errors import InvalidId
 
 from app.database.connection import db
+from app.services.priority_scoring_service import calculate_priority_score
 
 logger = logging.getLogger("cloudguardai.finding_model")
 
@@ -132,6 +133,15 @@ def _serialize_finding(finding):
 
     if finding.get("_id") is not None:
         finding["_id"] = str(finding["_id"])
+
+    # Phase 6: Populate priority_score (0.0 - 100.0)
+    if "priority_score" not in finding or finding["priority_score"] is None:
+        finding["priority_score"] = calculate_priority_score(finding)
+    else:
+        try:
+            finding["priority_score"] = round(max(0.0, min(100.0, float(finding["priority_score"]))), 2)
+        except (ValueError, TypeError):
+            finding["priority_score"] = calculate_priority_score(finding)
 
     return finding
 
@@ -842,6 +852,17 @@ def create_finding(data, user_id, organization_id=None):
         finding["resolution"] = "Control protected"
         finding["resolved_at"] = now
 
+    # Phase 6: Attack-path-aware priority score
+    priority_score = data.get("priority_score")
+    if priority_score is not None:
+        try:
+            priority_score = round(max(0.0, min(100.0, float(priority_score))), 2)
+        except (ValueError, TypeError):
+            priority_score = calculate_priority_score(finding)
+    else:
+        priority_score = calculate_priority_score(finding)
+    finding["priority_score"] = priority_score
+
     result = findings_collection.insert_one(
         finding
     )
@@ -1119,6 +1140,20 @@ def upsert_finding(data, user_id, organization_id=None):
                 ),
             ),
         }
+
+        # Phase 6: Attack-path-aware priority score
+        priority_score = data.get("priority_score")
+        if priority_score is not None:
+            try:
+                update_fields["priority_score"] = round(max(0.0, min(100.0, float(priority_score))), 2)
+            except (ValueError, TypeError):
+                temp_merged = dict(existing)
+                temp_merged.update(update_fields)
+                update_fields["priority_score"] = calculate_priority_score(temp_merged)
+        else:
+            temp_merged = dict(existing)
+            temp_merged.update(update_fields)
+            update_fields["priority_score"] = calculate_priority_score(temp_merged)
 
         # ====================================================
         # Scanner says protected

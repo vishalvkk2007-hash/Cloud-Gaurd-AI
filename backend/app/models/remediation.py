@@ -41,6 +41,9 @@ STATUS_COMPLETED = "COMPLETED"
 STATUS_FAILED = "FAILED"
 STATUS_REJECTED = "REJECTED"
 STATUS_CANCELLED = "CANCELLED"
+STATUS_ROLLING_BACK = "ROLLING_BACK"
+STATUS_ROLLED_BACK = "ROLLED_BACK"
+STATUS_ROLLBACK_FAILED = "ROLLBACK_FAILED"
 
 
 VALID_STATUSES = {
@@ -52,6 +55,9 @@ VALID_STATUSES = {
     STATUS_FAILED,
     STATUS_REJECTED,
     STATUS_CANCELLED,
+    STATUS_ROLLING_BACK,
+    STATUS_ROLLED_BACK,
+    STATUS_ROLLBACK_FAILED,
 }
 
 
@@ -811,6 +817,26 @@ def update_remediation_status(
     if new_status == STATUS_FAILED:
         update["$set"]["execution_error"] = _clean(execution_error)
 
+    # --------------------------------------------------------
+    # Rollback start
+    # --------------------------------------------------------
+    if new_status == STATUS_ROLLING_BACK:
+        update["$set"]["rollback_started_at"] = now
+        update["$set"]["rollback_error"] = None
+
+    # --------------------------------------------------------
+    # Rollback completed
+    # --------------------------------------------------------
+    if new_status == STATUS_ROLLED_BACK:
+        update["$set"]["rollback_completed_at"] = now
+        update["$set"]["rollback_error"] = None
+
+    # --------------------------------------------------------
+    # Rollback failed
+    # --------------------------------------------------------
+    if new_status == STATUS_ROLLBACK_FAILED:
+        update["$set"]["rollback_error"] = _clean(execution_error)
+
     result = remediations_collection.update_one(
         query,
         update,
@@ -988,19 +1014,166 @@ def transition_to_failed(
 
 
 # ============================================================
+# ATOMIC COMPLETED/FAILED -> ROLLING_BACK
+# ============================================================
+
+def transition_to_rolling_back(
+    remediation_id,
+    user_id=None,
+    organization_id=None,
+    rolled_back_by=None,
+):
+    """
+    Atomically move:
+        COMPLETED (or FAILED) -> ROLLING_BACK
+    Prevents duplicate or concurrent rollback execution.
+    """
+    object_id = _to_object_id(remediation_id)
+    if object_id is None:
+        return False
+
+    now = _utc_now()
+    query = {
+        "_id": object_id,
+        "status": {"$in": [STATUS_COMPLETED, STATUS_FAILED]},
+    }
+    if organization_id:
+        query["organization_id"] = str(organization_id).strip()
+    elif user_id:
+        query["user_id"] = str(user_id).strip()
+
+    executor = str(rolled_back_by or user_id or "").strip()
+    set_dict = {
+        "status": STATUS_ROLLING_BACK,
+        "rollback_started_at": now,
+        "updated_at": now,
+        "rollback_error": None,
+    }
+    if executor:
+        set_dict["rolled_back_by"] = executor
+
+    result = remediations_collection.update_one(
+        query,
+        {"$set": set_dict},
+    )
+    return result.modified_count > 0
+
+
+# ============================================================
+# ATOMIC ROLLING_BACK -> ROLLED_BACK
+# ============================================================
+
+def transition_to_rolled_back(
+    remediation_id,
+    user_id=None,
+    organization_id=None,
+    rollback_state=None,
+    rollback_verification=None,
+    rolled_back_by=None,
+):
+    """
+    Atomically move:
+        ROLLING_BACK -> ROLLED_BACK
+    Persists rollback evidence and verification.
+    """
+    object_id = _to_object_id(remediation_id)
+    if object_id is None:
+        return False
+
+    now = _utc_now()
+    query = {
+        "_id": object_id,
+        "status": STATUS_ROLLING_BACK,
+    }
+    if organization_id:
+        query["organization_id"] = str(organization_id).strip()
+    elif user_id:
+        query["user_id"] = str(user_id).strip()
+
+    set_dict = {
+        "status": STATUS_ROLLED_BACK,
+        "rollback_completed_at": now,
+        "updated_at": now,
+        "rollback_error": None,
+    }
+    if rollback_state is not None:
+        set_dict["rollback_state"] = rollback_state
+    if rollback_verification is not None:
+        set_dict["rollback_verification"] = rollback_verification
+    if rolled_back_by:
+        set_dict["rolled_back_by"] = str(rolled_back_by).strip()
+
+    result = remediations_collection.update_one(
+        query,
+        {"$set": set_dict},
+    )
+    return result.modified_count > 0
+
+
+# ============================================================
+# ATOMIC ROLLING_BACK -> ROLLBACK_FAILED
+# ============================================================
+
+def transition_to_rollback_failed(
+    remediation_id,
+    user_id=None,
+    rollback_error=None,
+    organization_id=None,
+    rolled_back_by=None,
+):
+    """
+    Atomically move:
+        ROLLING_BACK -> ROLLBACK_FAILED
+    """
+    object_id = _to_object_id(remediation_id)
+    if object_id is None:
+        return False
+
+    now = _utc_now()
+    query = {
+        "_id": object_id,
+        "status": STATUS_ROLLING_BACK,
+    }
+    if organization_id:
+        query["organization_id"] = str(organization_id).strip()
+    elif user_id:
+        query["user_id"] = str(user_id).strip()
+
+    set_dict = {
+        "status": STATUS_ROLLBACK_FAILED,
+        "updated_at": now,
+        "rollback_error": _clean(rollback_error),
+    }
+    if rolled_back_by:
+        set_dict["rolled_back_by"] = str(rolled_back_by).strip()
+
+    result = remediations_collection.update_one(
+        query,
+        {"$set": set_dict},
+    )
+    return result.modified_count > 0
+
+
+# ============================================================
 # UPDATE EXECUTION RESULT
 # ============================================================
 
 def update_execution_result(
     remediation_id,
     user_id=None,
+    before_state=None,
     after_state=None,
     verification=None,
     execution_error=None,
     organization_id=None,
 ):
     """
-    Store the AWS execution result.
+    Store the AWS execution result, including pre-remediation state for rollback.
+
+    before_state: The AWS configuration captured immediately before mutation.
+                  Stored for audit and rollback purposes.
+    after_state:  The AWS configuration observed after mutation and verification.
+    verification: Verification result metadata.
 
     This function does not call AWS.
     """
@@ -1024,20 +1197,17 @@ def update_execution_result(
         "updated_at": _utc_now(),
     }
 
+    if before_state is not None:
+        update_fields["before_state"] = before_state
+
     if after_state is not None:
-        update_fields[
-            "after_state"
-        ] = after_state
+        update_fields["after_state"] = after_state
 
     if verification is not None:
-        update_fields[
-            "verification"
-        ] = verification
+        update_fields["verification"] = verification
 
     if execution_error is not None:
-        update_fields[
-            "execution_error"
-        ] = _clean(execution_error)
+        update_fields["execution_error"] = _clean(execution_error)
 
     result = remediations_collection.update_one(
         query,
@@ -1047,6 +1217,8 @@ def update_execution_result(
     )
 
     return result.modified_count > 0
+
+
 
 
 # ============================================================

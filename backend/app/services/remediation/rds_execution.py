@@ -212,7 +212,17 @@ def execute_rds_disable_public_access(
                 audit_recorded=True,
             )
 
-        session = assume_aws_role(role_arn=role_arn, region=region, session_name=f"CloudGuardAI-RDSPublic-{str(remediation.get('_id', ''))[:24]}")
+        external_id = str(account.get("external_id") or "").strip()
+        if not external_id:
+            from app.models.aws_account import ensure_external_id
+            external_id = ensure_external_id(account.get("_id"), organization_id)
+
+        session = assume_aws_role(
+            role_arn=role_arn,
+            region=region,
+            session_name=f"CloudGuardAI-RDSPublic-{str(remediation.get('_id', ''))[:24]}",
+            external_id=external_id,
+        )
         verify_aws_account(session, expected_account_id)
         rds = session.client("rds", region_name=region, config=AWS_CONFIG)
         instance, aws_request_id = _get_db_instance(rds, identifier)
@@ -238,7 +248,14 @@ def execute_rds_disable_public_access(
 
         after_state = {"success": True, "resource_id": identifier, "publicly_accessible": False}
         verification = {"verified": True, "expected_publicly_accessible": False, "observed_publicly_accessible": False}
-        if not update_execution_result(remediation["_id"], user_id, after_state=after_state, verification=verification, organization_id=organization_id):
+        before_state = {
+            "resource_id": identifier,
+            "publicly_accessible": True,
+            "captured_at": "pre-execution",
+            "reversible": True,
+            "rollback_action": "enable_rds_public_access",
+        }
+        if not update_execution_result(remediation["_id"], user_id, before_state=before_state, after_state=after_state, verification=verification, organization_id=organization_id):
             raise RDSDisablePublicAccessError(status_code=500, code="RESULT_PERSISTENCE_FAILED", category="WORKFLOW_PERSISTENCE", message="RDS state was verified but the remediation result could not be saved.")
         if not transition_to_completed(remediation["_id"], user_id, organization_id=organization_id):
             raise RDSDisablePublicAccessError(status_code=500, code="COMPLETION_TRANSITION_FAILED", category="WORKFLOW_PERSISTENCE", message="RDS state was verified but the remediation could not be completed.")

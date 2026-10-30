@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from xml.sax.saxutils import escape
 import os
+import re
 import uuid
 
 from reportlab.lib import colors
@@ -42,6 +43,24 @@ REPORT_DIR.mkdir(
 # ============================================================
 # HELPERS
 # ============================================================
+
+IAM_ACCESS_KEY_ID_PATTERN = re.compile(r"\b(AKIA|ASIA)[0-9A-Z]{16}\b")
+
+
+def mask_iam_access_key_id(value, default="N/A"):
+    """
+    Mask IAM access key resource identifiers for displayed report output.
+    Preserves non-sensitive resource IDs (e.g. S3 buckets, EC2 instances,
+    security groups, VPCs) while masking strings containing access key IDs.
+    Example: AKIAIOSFODNN7EXAMPLE -> AKIA****MPLE
+    """
+    if value is None:
+        return default
+    text = str(value).strip()
+    if not text:
+        return default
+    return IAM_ACCESS_KEY_ID_PATTERN.sub(lambda m: f"{m.group(1)}****{m.group(0)[-4:]}", text)
+
 
 def _safe(value, default="N/A"):
     """
@@ -257,7 +276,7 @@ def _draw_page(canvas, doc):
     canvas.drawString(
         18 * mm,
         height - 13 * mm,
-        "CloudGuardAI"
+        "CLOUDGAURD"
     )
 
     canvas.setFont(
@@ -302,7 +321,7 @@ def _draw_page(canvas, doc):
     canvas.drawString(
         18 * mm,
         9 * mm,
-        "Confidential - CloudGuardAI Security Report"
+        "Confidential - CLOUD SECURITY POSTURE MANAGEMENT SYSTEM (CLOUDGAURD) Report"
     )
 
     canvas.drawRightString(
@@ -449,16 +468,16 @@ def generate_pdf(scan):
         bottomMargin=22 * mm,
 
         title=(
-            "CloudGuardAI Security Report"
+            "CLOUD SECURITY POSTURE MANAGEMENT SYSTEM (CLOUDGAURD) Report"
         ),
 
-        author="CloudGuardAI",
+        author="CLOUDGAURD",
 
         subject=(
             "AWS Cloud Security Assessment"
         ),
 
-        creator="CloudGuardAI",
+        creator="CLOUDGAURD",
     )
 
     # ========================================================
@@ -702,7 +721,7 @@ def generate_pdf(scan):
             ),
 
             Paragraph(
-                "<b>Risk Score</b>",
+                "<b>Security Posture</b>",
                 table_bold_style
             ),
 
@@ -814,7 +833,7 @@ def generate_pdf(scan):
 
     summary_text = (
 
-        "CloudGuardAI performed an automated security "
+        "CLOUDGAURD performed an automated security "
         "assessment of the connected AWS environment. "
         "The assessment evaluates discovered cloud "
         "resources and security controls and highlights "
@@ -1280,6 +1299,13 @@ def generate_pdf(scan):
                 ""
             )
 
+            displayed_issue = mask_iam_access_key_id(issue)
+            displayed_resource = mask_iam_access_key_id(resource)
+            displayed_description = mask_iam_access_key_id(description, "")
+            displayed_impact = mask_iam_access_key_id(impact, "")
+            displayed_evidence = mask_iam_access_key_id(evidence_text, "")
+            displayed_recommendation = mask_iam_access_key_id(recommendation, "")
+
             # ------------------------------------------------
             # Finding header
             # ------------------------------------------------
@@ -1296,7 +1322,7 @@ def generate_pdf(scan):
                     Paragraph(
                         (
                             f"<b>"
-                            f"{_escape(issue)}"
+                            f"{_escape(displayed_issue)}"
                             f"</b>"
                         ),
                         table_bold_style
@@ -1386,7 +1412,7 @@ def generate_pdf(scan):
                         f"{_escape(service)}"
                         f"<br/>"
                         f"<b>Resource:</b> "
-                        f"{_escape(resource)}"
+                        f"{_escape(displayed_resource)}"
                     ),
                     body_style
                 ),
@@ -1412,7 +1438,7 @@ def generate_pdf(scan):
                     Paragraph(
                         (
                             f"<b>Description:</b> "
-                            f"{_escape(description)}"
+                            f"{_escape(displayed_description)}"
                         ),
                         body_style
                     )
@@ -1425,7 +1451,7 @@ def generate_pdf(scan):
                     Paragraph(
                         (
                             f"<b>Impact:</b> "
-                            f"{_escape(impact)}"
+                            f"{_escape(displayed_impact)}"
                         ),
                         body_style
                     )
@@ -1438,7 +1464,7 @@ def generate_pdf(scan):
                     Paragraph(
                         (
                             f"<b>Evidence:</b> "
-                            f"{_escape(evidence_text)}"
+                            f"{_escape(displayed_evidence)}"
                         ),
                         body_style
                     )
@@ -1451,7 +1477,7 @@ def generate_pdf(scan):
                     Paragraph(
                         (
                             f"<b>Recommended Action:</b> "
-                            f"{_escape(recommendation)}"
+                            f"{_escape(displayed_recommendation)}"
                         ),
                         body_style
                     )

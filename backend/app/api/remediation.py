@@ -3233,3 +3233,109 @@ def remove_remediation(
         "status": "success",
         "message": "Remediation deleted",
     }
+
+
+# ============================================================
+# ROLLBACK REMEDIATION
+# ============================================================
+
+@router.post(
+    "/{remediation_id}/rollback"
+)
+def rollback_remediation_action(
+    remediation_id: str,
+    context: TenantContext = Depends(require_remediation_owner_or_admin),
+):
+    """
+    Safely rollback an executed remediation action.
+
+    Requirements:
+    - User/actor must be owner or admin.
+    - Tenant isolation enforced via organization_id / user_id.
+    - Status must be COMPLETED or FAILED.
+    - Pre-remediation state (before_state) must be present.
+    - Action must be registered as reversible.
+    - Reversal is verified authoritatively against AWS.
+    - Audit log event recorded.
+    """
+    from app.services.remediation.rollback_service import (
+        execute_rollback,
+        RollbackError,
+    )
+
+    ctx = _coerce_tenant_context(context, required_role="owner_or_admin")
+    user_id = ctx.user_id
+    organization_id = ctx.organization_id
+
+    try:
+        result = execute_rollback(
+            remediation_id=remediation_id,
+            user_id=user_id,
+            organization_id=organization_id,
+            actor_id=user_id,
+        )
+        return result
+    except RollbackError as err:
+        raise HTTPException(
+            status_code=err.status_code,
+            detail={
+                "code": err.code,
+                "category": err.category,
+                "message": err.message,
+                "details": err.details,
+            },
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Rollback failed unexpectedly: {str(exc)}",
+        )
+
+
+@router.get(
+    "/{remediation_id}/reversibility"
+)
+def check_remediation_reversibility(
+    remediation_id: str,
+    context: TenantContext = Depends(verify_token),
+):
+    """
+    Check if a remediation can be safely rolled back.
+    """
+    from app.services.remediation.rollback_service import (
+        get_action_reversibility,
+    )
+
+    ctx = _coerce_tenant_context(context)
+    user_id = ctx.user_id
+    organization_id = ctx.organization_id
+
+    remediation = get_remediation(
+        remediation_id,
+        user_id=user_id,
+        organization_id=organization_id,
+    )
+    if not remediation:
+        raise HTTPException(status_code=404, detail="Remediation not found")
+
+    action_type = str(remediation.get("action_type") or "")
+    reversibility = get_action_reversibility(action_type)
+    has_before_state = bool(remediation.get("before_state"))
+    status = str(remediation.get("status") or "").upper()
+
+    can_rollback = (
+        reversibility.get("reversible", False)
+        and has_before_state
+        and status in {"COMPLETED", "FAILED"}
+    )
+
+    return {
+        "remediation_id": remediation_id,
+        "action_type": action_type,
+        "status": status,
+        "reversible": reversibility.get("reversible", False),
+        "classification": reversibility.get("classification"),
+        "description": reversibility.get("description"),
+        "has_before_state": has_before_state,
+        "can_rollback": can_rollback,
+    }

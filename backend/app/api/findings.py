@@ -118,6 +118,7 @@ def list_findings(
     severity: Optional[str] = Query(default=None),
     service: Optional[str] = Query(default=None),
     account_id: Optional[str] = Query(default=None),
+    sort_by: Optional[str] = Query(default=None),
     context: TenantContext = Depends(get_tenant_context),
 ):
     """
@@ -133,6 +134,16 @@ def list_findings(
         service=_normalize_service(service),
         account_id=_normalize_account_id(account_id),
     )
+
+    clean_sort = str(sort_by).strip().lower() if sort_by else None
+    if clean_sort in ("priority", "priority_score"):
+        findings.sort(
+            key=lambda f: float(f.get("priority_score", 0.0) or 0.0)
+            if isinstance(f.get("priority_score"), (int, float))
+            else 0.0,
+            reverse=True,
+        )
+
     return {"status": "success", "count": len(findings), "findings": findings}
 
 

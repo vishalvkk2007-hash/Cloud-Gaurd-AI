@@ -24,12 +24,18 @@ from app.models.compliance import (
     FRAMEWORK_CIS,
     FRAMEWORK_NIST,
     FRAMEWORK_PCI,
+    FRAMEWORK_ISO27001,
+    FRAMEWORK_SOC2,
     SUPPORTED_FRAMEWORKS,
     create_compliance_snapshot,
     get_compliance_history,
     get_latest_compliance_snapshot,
     get_compliance_trend,
     get_compliance_statistics,
+)
+from app.services.compliance_registry import (
+    get_compliance_catalog,
+    COMPLIANCE_ASSISTANCE_DISCLAIMER,
 )
 
 router = APIRouter()
@@ -40,6 +46,8 @@ COMPLIANCE_FRAMEWORKS = [
     FRAMEWORK_CIS,
     FRAMEWORK_NIST,
     FRAMEWORK_PCI,
+    FRAMEWORK_ISO27001,
+    FRAMEWORK_SOC2,
 ]
 
 
@@ -66,7 +74,7 @@ def _validate_framework(framework):
     if framework not in SUPPORTED_FRAMEWORKS:
         raise HTTPException(
             status_code=400,
-            detail="Invalid framework. Supported values: CIS_AWS_Benchmark, NIST_CSF, PCI_DSS",
+            detail=f"Invalid framework. Supported values: {', '.join(sorted(SUPPORTED_FRAMEWORKS))}",
         )
 
     return framework
@@ -448,3 +456,35 @@ def compliance_statistics(
         "status": "success",
         "statistics": statistics,
     }
+
+
+@router.get("/registry")
+def compliance_registry(
+    framework: Optional[str] = Query(default=None),
+    current_user: dict = Depends(verify_token),
+):
+    """
+    Return the versioned compliance control registry.
+    Maps technical configuration checks to ISO/IEC 27001:2022 and SOC 2 Trust Services Criteria.
+    Enforces authentication and tenant isolation.
+    """
+    _get_user_id(current_user)
+
+    validated_framework = None
+    if framework:
+        validated_framework = _validate_framework(framework)
+
+    try:
+        catalog = get_compliance_catalog(validated_framework)
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to retrieve compliance registry",
+        )
+
+    return {
+        "status": "success",
+        "registry": catalog,
+        "disclaimer": COMPLIANCE_ASSISTANCE_DISCLAIMER,
+    }
+

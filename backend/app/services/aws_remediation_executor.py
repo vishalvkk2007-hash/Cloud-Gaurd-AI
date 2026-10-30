@@ -2093,12 +2093,18 @@ def execute_approved_remediation(
         # Assume temporary role.
         # ----------------------------------------------------
 
+        external_id = _safe_string(account.get("external_id")) or None
+        if not external_id:
+            from app.models.aws_account import ensure_external_id
+            external_id = ensure_external_id(account.get("_id"), organization_id)
+
         session = assume_aws_role(
             role_arn=role_arn,
             region=region,
             session_name=(
                 f"CloudGuardAI-Remediation-{remediation_id}"
             ),
+            external_id=external_id,
         )
 
         # ----------------------------------------------------

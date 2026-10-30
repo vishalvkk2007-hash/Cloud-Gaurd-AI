@@ -353,3 +353,113 @@ def download_pdf(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+# ============================================================
+# EXPORT SECURITY REPORT JSON
+# ============================================================
+
+@router.get("/json")
+def export_json(
+    current_user=Depends(verify_token),
+):
+    """
+    Export the latest completed security scan and compliance assessment as JSON.
+    """
+    user_id = _get_user_id(current_user)
+    scans = get_all_scans(user_id)
+    if not scans:
+        raise HTTPException(status_code=404, detail="No scan history found.")
+
+    latest_scan = next(
+        (s for s in scans if str(s.get("status", "")).lower() == "completed"),
+        None,
+    )
+    if not latest_scan:
+        raise HTTPException(status_code=409, detail="No completed security scan available for export.")
+
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+
+    return {
+        "status": "success",
+        "export_format": "JSON",
+        "generated_at": now,
+        "scan_metadata": {
+            "scan_id": str(latest_scan.get("_id") or latest_scan.get("scan_id")),
+            "account_id": latest_scan.get("account_id"),
+            "aws_account_id": latest_scan.get("aws_account_id"),
+            "region": latest_scan.get("region", "all"),
+            "scan_time": latest_scan.get("created_at"),
+            "posture_score": latest_scan.get("posture_score"),
+            "risk_score": latest_scan.get("risk_score"),
+        },
+        "summary": latest_scan.get("summary", {}),
+        "findings": latest_scan.get("findings", []),
+    }
+
+
+# ============================================================
+# EXPORT SECURITY FINDINGS CSV
+# ============================================================
+
+@router.get("/csv")
+def export_csv(
+    current_user=Depends(verify_token),
+):
+    """
+    Export findings from the latest completed scan as a downloadable CSV.
+    """
+    import csv
+    import io
+    from fastapi.responses import Response
+
+    user_id = _get_user_id(current_user)
+    scans = get_all_scans(user_id)
+    if not scans:
+        raise HTTPException(status_code=404, detail="No scan history found.")
+
+    latest_scan = next(
+        (s for s in scans if str(s.get("status", "")).lower() == "completed"),
+        None,
+    )
+    if not latest_scan:
+        raise HTTPException(status_code=409, detail="No completed security scan available for export.")
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "Finding ID",
+        "Service",
+        "Severity",
+        "Resource Type",
+        "Resource Identifier",
+        "Issue",
+        "Remediation",
+        "Region",
+    ])
+
+    for f in latest_scan.get("findings", []):
+        writer.writerow([
+            f.get("finding_id", ""),
+            f.get("service", ""),
+            f.get("severity", ""),
+            f.get("resource_type", ""),
+            f.get("resource", f.get("resource_id", "")),
+            f.get("issue", ""),
+            f.get("remediation", ""),
+            f.get("region", ""),
+        ])
+
+    csv_data = output.getvalue()
+    aws_account_id = latest_scan.get("aws_account_id", "findings")
+    filename = f"CloudGuardAI_Findings_{aws_account_id}.csv"
+
+    return Response(
+        content=csv_data,
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store, max-age=0",
+        },
+    )

@@ -241,7 +241,17 @@ def execute_vpc_remove_ssh_ingress(
                 audit_recorded=True,
             )
 
-        session = assume_aws_role(role_arn=role_arn, region=region, session_name=f"CloudGuardAI-VPCIngress-{str(remediation.get('_id', ''))[:24]}")
+        external_id = str(account.get("external_id") or "").strip()
+        if not external_id:
+            from app.models.aws_account import ensure_external_id
+            external_id = ensure_external_id(account.get("_id"), organization_id)
+
+        session = assume_aws_role(
+            role_arn=role_arn,
+            region=region,
+            session_name=f"CloudGuardAI-VPCIngress-{str(remediation.get('_id', ''))[:24]}",
+            external_id=external_id,
+        )
         verify_aws_account(session, expected_account_id)
         ec2 = session.client("ec2", region_name=region, config=AWS_CONFIG)
         response = ec2.describe_security_groups(GroupIds=[rule["security_group_id"]])
@@ -279,7 +289,14 @@ def execute_vpc_remove_ssh_ingress(
 
         after_state = {"success": True, "resource_id": rule["security_group_id"], "removed_rule": {"protocol": "tcp", "from_port": 22, "to_port": 22, "source": rule["source"]}}
         verification = {"verified": True, "rule_absent": True, "protocol": "tcp", "from_port": 22, "to_port": 22, "source": rule["source"]}
-        if not update_execution_result(remediation["_id"], user_id, after_state=after_state, verification=verification, organization_id=organization_id):
+        before_state = {
+            "resource_id": rule["security_group_id"],
+            "ingress_rule": {"protocol": "tcp", "from_port": 22, "to_port": 22, "source": rule["source"], "source_type": rule.get("source_type")},
+            "captured_at": "pre-execution",
+            "reversible": True,
+            "rollback_action": "authorize_security_group_ingress",
+        }
+        if not update_execution_result(remediation["_id"], user_id, before_state=before_state, after_state=after_state, verification=verification, organization_id=organization_id):
             raise VPCIngressExecutionError(status_code=500, code="RESULT_PERSISTENCE_FAILED", category="WORKFLOW_PERSISTENCE", message="AWS state was verified but the remediation result could not be saved.")
         if not transition_to_completed(remediation["_id"], user_id, organization_id=organization_id):
             raise VPCIngressExecutionError(status_code=500, code="COMPLETION_TRANSITION_FAILED", category="WORKFLOW_PERSISTENCE", message="AWS state was verified but the remediation could not be completed.")

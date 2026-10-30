@@ -29,28 +29,38 @@ from datetime import datetime, timezone
 FRAMEWORK_CIS = "CIS_AWS_Benchmark"
 FRAMEWORK_NIST = "NIST_CSF"
 FRAMEWORK_PCI = "PCI_DSS"
+FRAMEWORK_ISO27001 = "ISO_27001"
+FRAMEWORK_SOC2 = "SOC_2"
 
 SUPPORTED_FRAMEWORKS = {
     FRAMEWORK_CIS,
     FRAMEWORK_NIST,
     FRAMEWORK_PCI,
+    FRAMEWORK_ISO27001,
+    FRAMEWORK_SOC2,
 }
 
 
 # ============================================================
-# CONTROL STATUS
+# CONTROL STATUS & ASSESSMENT STATES
 # ============================================================
 
 STATUS_PASSED = "PASSED"
 STATUS_FAILED = "FAILED"
 STATUS_REVIEW = "REVIEW"
 STATUS_NOT_ASSESSED = "NOT_ASSESSED"
+STATUS_ASSESSED = "ASSESSED"
+STATUS_NOT_APPLICABLE = "NOT_APPLICABLE"
+STATUS_INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
 
 VALID_CONTROL_STATUSES = {
     STATUS_PASSED,
     STATUS_FAILED,
     STATUS_REVIEW,
     STATUS_NOT_ASSESSED,
+    STATUS_ASSESSED,
+    STATUS_NOT_APPLICABLE,
+    STATUS_INSUFFICIENT_EVIDENCE,
 }
 
 
@@ -92,18 +102,32 @@ CONTROL_MAPPING = {
         "cis": "CIS 2.1.1",
         "nist": "PR.AC",
         "pci": "PCI DSS 1.2",
+        "iso": "A.8.12",
+        "soc2": "CC6.6",
     },
 
     "S3_PUBLIC_POLICY": {
         "cis": "CIS 2.1.1",
         "nist": "PR.AC",
         "pci": "PCI DSS 1.2",
+        "iso": "A.8.12",
+        "soc2": "CC6.6",
     },
 
     "S3_ENCRYPTION": {
         "cis": "CIS 2.1.2",
         "nist": "PR.DS",
         "pci": "PCI DSS 3.5",
+        "iso": "A.8.24",
+        "soc2": "A1.2",
+    },
+
+    "S3_VERSIONING": {
+        "cis": "CIS 2.1.3",
+        "nist": "PR.IP",
+        "pci": "PCI DSS 10.5",
+        "iso": "A.8.9",
+        "soc2": "CC6.8",
     },
 
     # --------------------------------------------------------
@@ -114,24 +138,56 @@ CONTROL_MAPPING = {
         "cis": "CIS 5.1",
         "nist": "PR.AC",
         "pci": "PCI DSS 1.3",
+        "iso": "A.8.20",
+        "soc2": "CC6.1",
     },
 
     "SSH_EXPOSED": {
         "cis": "CIS 5.2",
         "nist": "PR.AC",
         "pci": "PCI DSS 1.3",
+        "iso": "A.8.20",
+        "soc2": "CC6.1",
     },
 
     "RDP_EXPOSED": {
         "cis": "CIS 5.2",
         "nist": "PR.AC",
         "pci": "PCI DSS 1.3",
+        "iso": "A.8.20",
+        "soc2": "CC6.1",
     },
 
     "UNRESTRICTED_INBOUND": {
         "cis": "CIS 5.1",
         "nist": "PR.AC",
         "pci": "PCI DSS 1.3",
+        "iso": "A.8.20",
+        "soc2": "CC6.1",
+    },
+
+    "EC2_METADATA_IMDSV2": {
+        "cis": "CIS 5.3",
+        "nist": "PR.AC",
+        "pci": "PCI DSS 2.2",
+        "iso": "A.8.9",
+        "soc2": "CC6.7",
+    },
+
+    "EC2_PUBLIC_IP": {
+        "cis": "CIS 5.1",
+        "nist": "PR.AC",
+        "pci": "PCI DSS 1.3",
+        "iso": "A.8.20",
+        "soc2": "CC6.1",
+    },
+
+    "EC2_EBS_ENCRYPTION": {
+        "cis": "CIS 2.2.1",
+        "nist": "PR.DS",
+        "pci": "PCI DSS 3.4",
+        "iso": "A.8.24",
+        "soc2": "A1.2",
     },
 
     # --------------------------------------------------------
@@ -142,18 +198,24 @@ CONTROL_MAPPING = {
         "cis": "CIS 1.10",
         "nist": "PR.AC",
         "pci": "PCI DSS 8.4",
+        "iso": "A.5.17",
+        "soc2": "CC6.1",
     },
 
     "IAM_ADMINISTRATOR_ACCESS": {
         "cis": "CIS 1.16",
         "nist": "PR.AC",
         "pci": "PCI DSS 7.2",
+        "iso": "A.5.15",
+        "soc2": "CC6.3",
     },
 
     "IAM_POLICY": {
         "cis": "CIS 1.16",
         "nist": "PR.AC",
         "pci": "PCI DSS 7.2",
+        "iso": "A.5.15",
+        "soc2": "CC6.3",
     },
 
     # --------------------------------------------------------
@@ -164,12 +226,16 @@ CONTROL_MAPPING = {
         "cis": "CIS 3.1",
         "nist": "DE.CM",
         "pci": "PCI DSS 10.2",
+        "iso": "A.8.15",
+        "soc2": "CC7.2",
     },
 
     "CLOUDTRAIL_LOGGING": {
         "cis": "CIS 3.1",
         "nist": "DE.CM",
         "pci": "PCI DSS 10.2",
+        "iso": "A.8.15",
+        "soc2": "CC7.2",
     },
 
     # --------------------------------------------------------
@@ -180,18 +246,24 @@ CONTROL_MAPPING = {
         "cis": "CIS 2.3.1",
         "nist": "PR.AC",
         "pci": "PCI DSS 1.3",
+        "iso": "A.8.12",
+        "soc2": "CC6.6",
     },
 
     "RDS_ENCRYPTION": {
         "cis": "CIS 2.3.1",
         "nist": "PR.DS",
         "pci": "PCI DSS 3.5",
+        "iso": "A.8.24",
+        "soc2": "A1.2",
     },
 
     "RDS_BACKUP": {
         "cis": "CIS 2.3.1",
         "nist": "PR.DS",
         "pci": "PCI DSS 3.4",
+        "iso": "A.8.12",
+        "soc2": "A1.2",
     },
 
     # --------------------------------------------------------
@@ -202,12 +274,16 @@ CONTROL_MAPPING = {
         "cis": "CIS 2.1",
         "nist": "PR.AC",
         "pci": "PCI DSS 1.3",
+        "iso": "A.8.20",
+        "soc2": "CC6.1",
     },
 
     "LAMBDA_ENCRYPTION": {
         "cis": "CIS 2.1",
         "nist": "PR.DS",
         "pci": "PCI DSS 3.5",
+        "iso": "A.8.24",
+        "soc2": "A1.2",
     },
 
     # --------------------------------------------------------
@@ -218,12 +294,16 @@ CONTROL_MAPPING = {
         "cis": "CIS 3.8",
         "nist": "PR.DS",
         "pci": "PCI DSS 3.6",
+        "iso": "A.8.24",
+        "soc2": "A1.2",
     },
 
     "KMS_ENCRYPTION": {
         "cis": "CIS 3.8",
         "nist": "PR.DS",
         "pci": "PCI DSS 3.6",
+        "iso": "A.8.24",
+        "soc2": "A1.2",
     },
 }
 
@@ -252,6 +332,18 @@ FRAMEWORK_METADATA = {
         "catalog_version": "1.0",
         "mapping_source": "CloudGuardAI internal control mapping",
     },
+    FRAMEWORK_ISO27001: {
+        "name": "ISO/IEC 27001:2022",
+        "version": "CloudGuardAI-MAP-2.0",
+        "catalog_version": "2022",
+        "mapping_source": "CloudGuardAI ISO/IEC 27001:2022 Annex A crosswalk",
+    },
+    FRAMEWORK_SOC2: {
+        "name": "SOC 2 Type II (Trust Services Criteria)",
+        "version": "CloudGuardAI-MAP-2.0",
+        "catalog_version": "2017/2022 TSC",
+        "mapping_source": "CloudGuardAI SOC 2 Trust Services Criteria crosswalk",
+    },
 }
 
 CONTROL_CATALOG = {
@@ -261,6 +353,8 @@ CONTROL_CATALOG = {
             FRAMEWORK_CIS: value.get("cis"),
             FRAMEWORK_NIST: value.get("nist"),
             FRAMEWORK_PCI: value.get("pci"),
+            FRAMEWORK_ISO27001: value.get("iso"),
+            FRAMEWORK_SOC2: value.get("soc2"),
         },
     }
     for key, value in CONTROL_MAPPING.items()
@@ -521,6 +615,8 @@ def _resolve_control_ids(
     cis = mapping.get("cis")
     nist = mapping.get("nist")
     pci = mapping.get("pci")
+    iso = mapping.get("iso")
+    soc2 = mapping.get("soc2")
 
     for item in compliance:
 
@@ -550,10 +646,28 @@ def _resolve_control_ids(
             }:
                 pci = control
 
+            elif framework in {
+                "ISO",
+                "ISO27001",
+                "ISO_27001",
+                "ISO/IEC 27001",
+                "ISO 27001",
+            }:
+                iso = control
+
+            elif framework in {
+                "SOC2",
+                "SOC_2",
+                "SOC 2",
+            }:
+                soc2 = control
+
     return {
         FRAMEWORK_CIS: cis,
         FRAMEWORK_NIST: nist,
         FRAMEWORK_PCI: pci,
+        FRAMEWORK_ISO27001: iso,
+        FRAMEWORK_SOC2: soc2,
     }
 
 
@@ -577,6 +691,31 @@ def _evaluate_finding(finding):
     Active security issue:
         FAILED
     """
+
+    raw_status = _upper(
+        finding.get("status", "")
+    )
+    raw_assessment_state = _upper(
+        finding.get("assessment_state", "")
+    )
+
+    if (
+        raw_assessment_state == STATUS_NOT_APPLICABLE
+        or raw_status == STATUS_NOT_APPLICABLE
+    ):
+        return STATUS_NOT_APPLICABLE
+
+    if (
+        raw_assessment_state == STATUS_INSUFFICIENT_EVIDENCE
+        or raw_status == STATUS_INSUFFICIENT_EVIDENCE
+    ):
+        return STATUS_INSUFFICIENT_EVIDENCE
+
+    if (
+        raw_assessment_state == STATUS_NOT_ASSESSED
+        or raw_status == STATUS_NOT_ASSESSED
+    ):
+        return STATUS_NOT_ASSESSED
 
     detection_status = _upper(
         finding.get(
@@ -700,6 +839,8 @@ def _framework_status(
     score,
     failed,
     review,
+    not_applicable=0,
+    insufficient_evidence=0,
 ):
     total = failed + review
 
@@ -707,6 +848,10 @@ def _framework_status(
     # assessed. This prevents an empty evidence set from becoming
     # a misleading COMPLIANT result.
     if score == 0 and total == 0:
+        if not_applicable > 0 and insufficient_evidence == 0:
+            return STATUS_NOT_APPLICABLE
+        if insufficient_evidence > 0:
+            return STATUS_INSUFFICIENT_EVIDENCE
         return STATUS_NOT_ASSESSED
 
     if failed > 0:
@@ -790,6 +935,20 @@ def _build_control_result(
         )
     )
 
+    # Derive explicit assessment state
+    if status in (STATUS_PASSED, STATUS_FAILED):
+        assessment_state = STATUS_ASSESSED
+    elif status == STATUS_NOT_APPLICABLE:
+        assessment_state = STATUS_NOT_APPLICABLE
+    elif status == STATUS_INSUFFICIENT_EVIDENCE:
+        assessment_state = STATUS_INSUFFICIENT_EVIDENCE
+    elif status == STATUS_NOT_ASSESSED:
+        assessment_state = STATUS_NOT_ASSESSED
+    elif status == STATUS_REVIEW:
+        assessment_state = STATUS_INSUFFICIENT_EVIDENCE
+    else:
+        assessment_state = STATUS_ASSESSED
+
     return {
         "control_id": control_id,
         "control_key": control_key,
@@ -797,6 +956,7 @@ def _build_control_result(
         "framework_version": _framework_metadata(framework)["version"],
         "catalog_version": _framework_metadata(framework)["catalog_version"],
         "status": status,
+        "assessment_state": assessment_state,
         "finding_id": finding_id,
         "scan_id": _clean(finding.get("scan_id")),
         "account_id": _clean(finding.get("account_id")),
@@ -869,7 +1029,7 @@ def _build_framework(
         #
         # Worst state wins:
         #
-        # FAILED > REVIEW > PASSED
+        # FAILED > REVIEW / INSUFFICIENT_EVIDENCE > PASSED > NOT_APPLICABLE
         # ----------------------------------------------------
 
         existing = control_results.get(
@@ -879,8 +1039,11 @@ def _build_framework(
         if existing:
 
             priority = {
+                STATUS_NOT_APPLICABLE: 0,
+                STATUS_NOT_ASSESSED: 0,
                 STATUS_PASSED: 1,
                 STATUS_REVIEW: 2,
+                STATUS_INSUFFICIENT_EVIDENCE: 2,
                 STATUS_FAILED: 3,
             }
 
@@ -923,6 +1086,18 @@ def _build_framework(
         if item["status"] == STATUS_REVIEW
     )
 
+    not_applicable = sum(
+        1
+        for item in controls
+        if item.get("status") == STATUS_NOT_APPLICABLE or item.get("assessment_state") == STATUS_NOT_APPLICABLE
+    )
+
+    insufficient_evidence = sum(
+        1
+        for item in controls
+        if item.get("status") == STATUS_INSUFFICIENT_EVIDENCE or item.get("assessment_state") == STATUS_INSUFFICIENT_EVIDENCE
+    )
+
     score = _calculate_score(
         passed,
         failed,
@@ -934,7 +1109,9 @@ def _build_framework(
     result["status"] = _framework_status(
         score,
         failed,
-        review
+        review,
+        not_applicable=not_applicable,
+        insufficient_evidence=insufficient_evidence,
     )
 
     result["controls"] = {
@@ -942,6 +1119,8 @@ def _build_framework(
         "passed": passed,
         "failed": failed,
         "review": review,
+        "not_applicable": not_applicable,
+        "insufficient_evidence": insufficient_evidence,
     }
 
     result["control_results"] = controls
@@ -951,7 +1130,11 @@ def _build_framework(
         for item in CONTROL_CATALOG.values()
         if item.get("framework_controls", {}).get(framework)
     )
-    assessed = len(controls)
+    assessed = sum(
+        1
+        for item in controls
+        if item.get("assessment_state") == STATUS_ASSESSED
+    )
     coverage_percent = int(round((assessed / catalog_controls) * 100)) if catalog_controls else 0
 
     confidence_counts = {"HIGH": 0, "MEDIUM": 0, "LOW": 0}
@@ -1035,6 +1218,8 @@ def calculate_compliance(
             FRAMEWORK_CIS,
             FRAMEWORK_NIST,
             FRAMEWORK_PCI,
+            FRAMEWORK_ISO27001,
+            FRAMEWORK_SOC2,
         ]
 
     else:
@@ -1107,6 +1292,8 @@ def calculate_compliance(
     passed_controls = 0
     failed_controls = 0
     review_controls = 0
+    not_applicable_controls = 0
+    insufficient_evidence_controls = 0
 
     for result in framework_results.values():
 
@@ -1135,12 +1322,29 @@ def calculate_compliance(
             0
         )
 
+        not_applicable_controls += controls.get(
+            "not_applicable",
+            0
+        )
+
+        insufficient_evidence_controls += controls.get(
+            "insufficient_evidence",
+            0
+        )
+
     # --------------------------------------------------------
     # Overall status
     # --------------------------------------------------------
 
-    if total_controls == 0:
-        overall_status = STATUS_NOT_ASSESSED
+    active_evaluated = passed_controls + failed_controls + review_controls
+
+    if total_controls == 0 or active_evaluated == 0:
+        if not_applicable_controls > 0 and insufficient_evidence_controls == 0:
+            overall_status = STATUS_NOT_APPLICABLE
+        elif insufficient_evidence_controls > 0:
+            overall_status = STATUS_INSUFFICIENT_EVIDENCE
+        else:
+            overall_status = STATUS_NOT_ASSESSED
     elif failed_controls > 0:
 
         if overall_score < 70:
@@ -1366,6 +1570,8 @@ def calculate_compliance(
             "passed": passed_controls,
             "failed": failed_controls,
             "review": review_controls,
+            "not_applicable": not_applicable_controls,
+            "insufficient_evidence": insufficient_evidence_controls,
         },
 
         "controls": {
@@ -1373,6 +1579,8 @@ def calculate_compliance(
             "passed": passed_controls,
             "failed": failed_controls,
             "review": review_controls,
+            "not_applicable": not_applicable_controls,
+            "insufficient_evidence": insufficient_evidence_controls,
         },
 
         "passed_controls": passed_control_list,

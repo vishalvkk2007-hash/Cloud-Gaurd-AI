@@ -332,10 +332,16 @@ def execute_iam_disable_access_key(
                 audit_recorded=True,
             )
 
+        external_id = str(account.get("external_id") or "").strip()
+        if not external_id:
+            from app.models.aws_account import ensure_external_id
+            external_id = ensure_external_id(account.get("_id"), organization_id)
+
         session = assume_aws_role(
             role_arn=role_arn,
             region=region,
             session_name=f"CloudGuardAI-IAMKey-{str(remediation.get('_id', ''))[:24]}",
+            external_id=external_id,
         )
         verify_aws_account(session, expected_account_id)
         iam_client = session.client("iam", config=AWS_CONFIG)
@@ -412,9 +418,19 @@ def execute_iam_disable_access_key(
             "expected_status": "Inactive",
             "observed_status": verified_status,
         }
+        before_state = {
+            "resource_id": mask_iam_access_key_id(access_key_id),
+            "access_key_id": access_key_id,
+            "username": username,
+            "status": current_status,
+            "captured_at": "pre-execution",
+            "reversible": True,
+            "rollback_action": "activate_access_key",
+        }
         if not update_execution_result(
             remediation["_id"],
             user_id,
+            before_state=before_state,
             after_state=after_state,
             verification=verification,
             organization_id=organization_id,

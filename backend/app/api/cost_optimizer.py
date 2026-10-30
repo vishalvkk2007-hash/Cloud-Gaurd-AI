@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, Depends
 
 from app.middleware.auth_middleware import verify_token
 
-from app.models.aws_account import get_user_accounts
+from app.models.aws_account import get_user_accounts, ensure_external_id
 
 from app.services.aws_connection import assume_aws_role
 
@@ -87,9 +87,14 @@ def cost_overview(
         # Assume AWS Role
         # -----------------------------------------
 
+        external_id = account.get("external_id")
+        if not external_id or not str(external_id).strip():
+            external_id = ensure_external_id(account.get("_id"), account.get("organization_id"))
+
         session = assume_aws_role(
             role_arn,
-            region
+            region=region,
+            external_id=external_id,
         )
 
         # -----------------------------------------
@@ -215,9 +220,14 @@ def cost_recommendations(
         # Assume AWS Role
         # -----------------------------------------
 
+        external_id = account.get("external_id")
+        if not external_id or not str(external_id).strip():
+            external_id = ensure_external_id(account.get("_id"), account.get("organization_id"))
+
         session = assume_aws_role(
             role_arn,
-            region
+            region=region,
+            external_id=external_id,
         )
 
         # -----------------------------------------

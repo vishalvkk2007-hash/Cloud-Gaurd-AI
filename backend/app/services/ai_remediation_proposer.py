@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -65,6 +66,8 @@ ALLOWED_AI_ACTION_IDS: Tuple[str, ...] = (
     ACTION_CLOUDTRAIL_ENABLE_LOGGING,
 )
 
+DEFAULT_GEMINI_MODEL: str = "gemini-3.8-flash"
+
 EXPECTED_OUTPUT_KEYS = frozenset({
     "action_id",
     "rationale",
@@ -72,11 +75,85 @@ EXPECTED_OUTPUT_KEYS = frozenset({
     "risk_notes",
 })
 
+OPTIONAL_OUTPUT_KEYS = frozenset({
+    "structured_recommendation",
+})
+
+ALLOWED_OUTPUT_KEYS = EXPECTED_OUTPUT_KEYS | OPTIONAL_OUTPUT_KEYS
+
 RESOLVED_WORKFLOW_STATUSES = frozenset({
     "RESOLVED",
     "IGNORED",
     "NOT_APPLICABLE",
 })
+
+
+def _is_iam_admin_finding(finding: Dict[str, Any]) -> bool:
+    """Check if the finding concerns excessive IAM AdministratorAccess."""
+    combined = " ".join([
+        _clean_text(finding.get("issue")),
+        _clean_text(finding.get("policy")),
+        _clean_text(finding.get("policy_arn")),
+        _clean_text(finding.get("description")),
+        _clean_text(finding.get("resource_type")),
+        _clean_text(finding.get("recommendation")),
+    ]).lower()
+    return (
+        "administratoraccess" in combined
+        or "administrator access" in combined
+        or "full administrator" in combined
+    )
+
+
+def _build_iam_admin_structured_recommendation(
+    finding: Dict[str, Any],
+    ai_structured: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Construct structured recommendation for IAM AdministratorAccess.
+    Merges AI-provided fields with security best-practice defaults to ensure
+    all 7 required dimensions are always present:
+      - issue
+      - affected_resource
+      - risk
+      - proposed_least_privilege_approach
+      - prerequisites
+      - verification_steps
+      - rollback_considerations
+    """
+    ai = ai_structured if isinstance(ai_structured, dict) else {}
+    target_user = _clean_text(finding.get("resource") or finding.get("user") or "IAM Principal")
+
+    return {
+        "issue": (
+            _clean_text(ai.get("issue"))
+            or f"IAM principal '{target_user}' has the AWS AdministratorAccess managed policy attached."
+        ),
+        "affected_resource": (
+            _clean_text(ai.get("affected_resource"))
+            or target_user
+        ),
+        "risk": (
+            _clean_text(ai.get("risk"))
+            or "Full administrator permissions (Action: '*', Resource: '*') create a critical blast radius. Any leaked API key, compromised session token, or credential theft immediately grants total AWS account takeover, data exfiltration, billing manipulation, and CloudTrail audit log tampering."
+        ),
+        "proposed_least_privilege_approach": (
+            _clean_text(ai.get("proposed_least_privilege_approach"))
+            or "1. Detach the 'AdministratorAccess' policy from the IAM principal.\n2. In accordance with AWS Well-Architected Security Pillar and CIS AWS Foundations Benchmark 1.16, assign narrow, job-function specific policies (e.g., ViewOnlyAccess, Billing, or custom scoped policies restricting actions to specific ARNs).\n3. Require multi-factor authentication (MFA) and short-lived STS assumed roles for privileged duties."
+        ),
+        "prerequisites": (
+            _clean_text(ai.get("prerequisites"))
+            or "1. Audit AWS CloudTrail and IAM Access Advisor / Last Accessed details for the user over the prior 90 days to determine actual required APIs.\n2. Ensure at least one dedicated, separate break-glass IAM role is available for emergency administrative actions.\n3. Verify team members have active MFA configured."
+        ),
+        "verification_steps": (
+            _clean_text(ai.get("verification_steps"))
+            or "1. Attach the newly drafted least-privilege policy to the user.\n2. Have the user execute routine tasks (CLI/Console) and verify normal workflow succeeds.\n3. Query CloudTrail for any unintended 'AccessDenied' events for this principal.\n4. Detach 'AdministratorAccess' and confirm CloudGuardAI scan shows the finding resolved."
+        ),
+        "rollback_considerations": (
+            _clean_text(ai.get("rollback_considerations"))
+            or f"If unexpected production interruption occurs, immediately restore temporary access via pre-approved emergency change command:\n`aws iam attach-user-policy --user-name {target_user} --policy-arn arn:aws:iam::aws:policy/AdministratorAccess`\nLog all emergency activity in the incident management system."
+        ),
+    }
 
 
 # ============================================================
@@ -254,6 +331,22 @@ def build_prompt(finding: Dict[str, Any]) -> str:
     issue_str = sanitize_for_prompt(finding.get("issue"))
     description_str = sanitize_for_prompt(finding.get("description"))
 
+    is_iam_admin = _is_iam_admin_finding(finding)
+    iam_directive = ""
+    if is_iam_admin:
+        iam_directive = """
+=== IAM ADMINISTRATOR ACCESS SPECIAL INSTRUCTION ===
+This finding involves IAM AdministratorAccess. Automated revocation of full administrator access is NOT permitted to prevent accidental production outages.
+You MUST set "action_id": null, and provide a comprehensive "structured_recommendation" object with the following keys:
+- "issue": concise summary of the excessive privilege finding
+- "affected_resource": the IAM principal or policy name
+- "risk": operational and security risks of permanent administrator privileges
+- "proposed_least_privilege_approach": specific recommendations to transition to least-privilege permissions
+- "prerequisites": discovery and preparation steps before modifying IAM permissions
+- "verification_steps": steps to verify user workload without AdministratorAccess
+- "rollback_considerations": emergency procedure to restore access if required
+"""
+
     return f"""You are the CloudGuardAI Security Remediation Advisor.
 
 Your task is to analyze an AWS cloud security finding and recommend at most ONE appropriate remediation action from the allowed action list below.
@@ -264,7 +357,7 @@ Your task is to analyze an AWS cloud security finding and recommend at most ONE 
 3. You may ONLY choose an action_id from the ALLOWED ACTIONS list below, or null if no listed action is safe and appropriate.
 4. Do NOT attempt to provide resource IDs, AWS CLI commands, or execution parameters. You only select the action_id.
 5. Return ONLY a valid JSON object matching the EXACT output schema. No conversational text, no markdown backticks, no extra keys.
-
+{iam_directive}
 === ALLOWED ACTIONS ===
 {catalog_text}
 
@@ -273,7 +366,16 @@ Your task is to analyze an AWS cloud security finding and recommend at most ONE 
     "action_id": "<action_id from ALLOWED ACTIONS or null>",
     "rationale": "<concise explanation of why this action resolves the issue>",
     "confidence": <number between 0.0 and 1.0>,
-    "risk_notes": "<potential operational risks or dependencies>"
+    "risk_notes": "<potential operational risks or dependencies>",
+    "structured_recommendation": {{
+        "issue": "<concise summary of issue>",
+        "affected_resource": "<target principal or resource>",
+        "risk": "<blast radius and security risk>",
+        "proposed_least_privilege_approach": "<least-privilege remediation plan>",
+        "prerequisites": "<pre-change requirements and checks>",
+        "verification_steps": "<verification and testing procedure>",
+        "rollback_considerations": "<emergency rollback instructions>"
+    }}
 }}
 
 === [SECURITY_FINDING_DATA] ===
@@ -317,13 +419,12 @@ def parse_model_output(raw_text: str) -> Dict[str, Any]:
         raise AIRemediationValidationError("AI response must be a JSON object")
 
     actual_keys = set(parsed.keys())
-    if actual_keys != EXPECTED_OUTPUT_KEYS:
-        extra_keys = actual_keys - EXPECTED_OUTPUT_KEYS
-        missing_keys = EXPECTED_OUTPUT_KEYS - actual_keys
-        if extra_keys:
-            raise AIRemediationValidationError(f"Unexpected extra fields in AI response: {sorted(extra_keys)}")
-        if missing_keys:
-            raise AIRemediationValidationError(f"Missing required fields in AI response: {sorted(missing_keys)}")
+    missing_keys = EXPECTED_OUTPUT_KEYS - actual_keys
+    if missing_keys:
+        raise AIRemediationValidationError(f"Missing required fields in AI response: {sorted(missing_keys)}")
+    extra_keys = actual_keys - ALLOWED_OUTPUT_KEYS
+    if extra_keys:
+        raise AIRemediationValidationError(f"Unexpected extra fields in AI response: {sorted(extra_keys)}")
 
     # Validate confidence
     confidence = parsed.get("confidence")
@@ -359,6 +460,15 @@ def parse_model_output(raw_text: str) -> Dict[str, Any]:
     if not isinstance(risk_notes, str):
         raise AIRemediationValidationError("risk_notes must be a string")
     parsed["risk_notes"] = risk_notes.strip()
+
+    # Validate structured_recommendation if present
+    raw_structured = parsed.get("structured_recommendation")
+    if raw_structured is not None:
+        if not isinstance(raw_structured, dict):
+            raise AIRemediationValidationError("structured_recommendation must be a JSON object")
+        parsed["structured_recommendation"] = {
+            k: _clean_text(v) for k, v in raw_structured.items()
+        }
 
     parsed["confidence"] = confidence_float
     return parsed
@@ -562,19 +672,85 @@ def propose_ai_remediation(
     if finding_aws_account and finding_aws_account != aws_account_id:
         raise AIRemediationConflictError("Finding AWS account does not match connected account identity")
 
+    is_iam_admin = _is_iam_admin_finding(finding)
+
     # 4. Build prompt and call Gemini AI
     prompt = build_prompt(finding)
 
+    raw_output = None
+    ai_call_error = None
     try:
         raw_output = generate_raw_text(prompt)
-    except RuntimeError as exc:
-        # e.g. GEMINI_API_KEY is not configured
-        raise AIRemediationServiceError("Gemini service is unconfigured or unavailable") from exc
     except Exception as exc:
-        raise AIRemediationServiceError(f"Gemini service call failed: {exc}") from exc
+        ai_call_error = exc
+        _logger.warning("Gemini AI proposal call failed: %s", exc)
 
-    # 5. Parse and strictly validate AI output
-    parsed = parse_model_output(raw_output)
+    parsed = None
+    parse_error = None
+    if raw_output is not None:
+        try:
+            parsed = parse_model_output(raw_output)
+        except Exception as parse_exc:
+            parse_error = parse_exc
+            _logger.warning("Gemini AI proposal parsing failed: %s", parse_exc)
+            parsed = None
+
+    # Handle IAM AdministratorAccess finding with guaranteed structured recommendation
+    if is_iam_admin:
+        if parsed is not None:
+            ai_structured = parsed.get("structured_recommendation")
+            structured_rec = _build_iam_admin_structured_recommendation(finding, ai_structured)
+            rationale = parsed.get("rationale") or "IAM user has excessive AdministratorAccess privileges. Scoped least-privilege replacement is required."
+            confidence = parsed.get("confidence", 0.95)
+            risk_notes = parsed.get("risk_notes") or "Full administrative access must not be automated without CloudTrail usage analysis."
+        else:
+            # Deterministic fallback when Gemini is unavailable, errors, or fails to parse
+            structured_rec = _build_iam_admin_structured_recommendation(finding)
+            rationale = "IAM user has excessive AdministratorAccess privileges. Deterministic security advisor recommends replacing full wildcard admin access with job-function policies."
+            confidence = 0.95
+            risk_notes = "Full administrative access creates a catastrophic blast radius. Do not automate removal without auditing 90-day CloudTrail event history."
+
+        _safe_audit_event(
+            user_id=user_id,
+            organization_id=organization_id,
+            event_type=EVENT_REMEDIATION_AUTHORIZATION,
+            action="AI advisory evaluated: IAM AdministratorAccess least-privilege recommendation",
+            action_id=ACTION_IAM_DISABLE_ACCESS_KEY,
+            authorization_result="AUTHORIZED",
+            confirmation_state="NOT_CONFIRMED",
+            approval_state="NOT_APPROVED",
+            execution_state="NOT_STARTED",
+            request_id=request_id,
+            account_id=account_id,
+            aws_account_id=aws_account_id,
+            finding_id=finding_id,
+            success=True,
+        )
+
+        return {
+            "status": "no_action",
+            "created": False,
+            "deduplicated": False,
+            "action_id": None,
+            "rationale": rationale,
+            "confidence": confidence,
+            "risk_notes": risk_notes,
+            "structured_recommendation": structured_rec,
+            "advisory_only": True,
+        }
+
+    # If non-IAM finding and Gemini failed, preserve the expected exception behavior
+    if parsed is None:
+        if parse_error is not None:
+            raise parse_error
+        if isinstance(ai_call_error, RuntimeError):
+            raise AIRemediationServiceError("Gemini service is unconfigured or unavailable") from ai_call_error
+        elif ai_call_error is not None:
+            raise AIRemediationServiceError(f"Gemini service call failed: {ai_call_error}") from ai_call_error
+        else:
+            raise AIRemediationServiceError("Gemini service call produced invalid response")
+
+    # 5. Extract parsed AI output
     action_id = parsed.get("action_id")
     confidence = parsed["confidence"]
     rationale = parsed["rationale"]
@@ -606,6 +782,7 @@ def propose_ai_remediation(
             "rationale": rationale,
             "confidence": confidence,
             "risk_notes": risk_notes,
+            "structured_recommendation": parsed.get("structured_recommendation"),
         }
 
     # 7. Confidence validation threshold
@@ -716,7 +893,7 @@ def propose_ai_remediation(
             "confidence": confidence,
             "rationale": rationale,
             "risk_notes": risk_notes,
-            "model": "gemini-3.6-flash",
+            "model": os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
             "suggested_action_id": action_id,
         },
     }

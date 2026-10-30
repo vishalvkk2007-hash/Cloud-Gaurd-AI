@@ -319,10 +319,16 @@ def execute_ec2_stop(
 
     execution_started = False
     try:
+        external_id = str(account.get("external_id") or "").strip()
+        if not external_id:
+            from app.models.aws_account import ensure_external_id
+            external_id = ensure_external_id(account.get("_id"), organization_id)
+
         session = assume_aws_role(
             role_arn=role_arn,
             region=region,
             session_name=f"CloudGuardAI-EC2Stop-{str(remediation.get('_id', ''))[:24]}",
+            external_id=external_id,
         )
         verify_aws_account(session, expected_account_id)
         ec2_client = session.client("ec2", region_name=region, config=AWS_CONFIG)
@@ -397,9 +403,17 @@ def execute_ec2_stop(
             "expected_state": "stopped",
             "observed_state": final_state,
         }
+        before_state = {
+            "resource_id": instance_id,
+            "state": initial_state,
+            "captured_at": "pre-execution",
+            "reversible": True,
+            "rollback_action": "start_instance",
+        }
         if not update_execution_result(
             remediation["_id"],
             user_id,
+            before_state=before_state,
             after_state=after_state,
             verification=verification,
             organization_id=organization_id,
